@@ -5,6 +5,7 @@ import '../cache/audio_cache_service.dart';
 import '../favorites/favorites_service.dart';
 import '../models/models.dart';
 import '../player/player_service.dart';
+import '../widgets/app_sheet.dart';
 
 // A single track action shared by the mobile bottom sheet and the desktop
 // right-click context menu.
@@ -16,7 +17,9 @@ class _Action {
 }
 
 List<_Action> _actionsFor(Track track,
-        {bool liked = false, bool offline = false}) =>
+        {bool liked = false,
+        DownloadState download = DownloadState.none,
+        bool canDownload = true}) =>
     [
       _Action(
         liked ? Icons.favorite : Icons.favorite_border,
@@ -35,55 +38,83 @@ List<_Action> _actionsFor(Track track,
       _Action(Icons.playlist_add, 'Add to playlist…', (c) async {
         await addToPlaylistFlow(c, track);
       }),
-      _Action(
-        offline ? Icons.download_done : Icons.download,
-        offline ? 'Remove download' : 'Download offline',
-        (c) async {
-          final cache = c.read<AudioCacheService>();
-          if (offline) {
-            await cache.removeOffline(track.id);
-          } else {
-            await cache.downloadOffline(track.id);
-          }
-        },
-      ),
+      if (canDownload) ...[
+        if (download == DownloadState.none || download == DownloadState.failed)
+          _Action(
+            Icons.download,
+            download == DownloadState.failed ? 'Retry download' : 'Download',
+            (c) => startDownload(c, [track]),
+          ),
+        if (download != DownloadState.none)
+          _Action(
+            download == DownloadState.done || download == DownloadState.failed
+                ? Icons.delete_outline
+                : Icons.close,
+            download == DownloadState.done || download == DownloadState.failed
+                ? 'Remove download'
+                : 'Cancel download',
+            (c) => c.read<AudioCacheService>().removeOffline(track.id),
+          ),
+      ],
     ];
+
+List<_Action> _currentActions(BuildContext context, Track track) {
+  final cache = context.read<AudioCacheService>();
+  return _actionsFor(
+    track,
+    liked: context.read<FavoritesService>().isLiked(track.id),
+    download: cache.stateOf(track.id),
+    canDownload: cache.supported,
+  );
+}
+
+/// Download [tracks] for offline use. Progress shows on the track tiles; this
+/// only speaks up if something failed.
+Future<void> startDownload(BuildContext context, List<Track> tracks) async {
+  final cache = context.read<AudioCacheService>();
+  // Resolved now: the download can outlive the widget that started it.
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  final failed = await cache.downloadAll(tracks);
+  if (failed == 0) return;
+  final String message;
+  if (tracks.length == 1) {
+    final reason = cache.errorFor(tracks.first.id);
+    message = "Couldn't download “${tracks.first.title}”"
+        '${reason == null ? '' : ' ($reason)'}';
+  } else {
+    message = "Couldn't download $failed of ${tracks.length} tracks";
+  }
+  messenger?.showSnackBar(SnackBar(content: Text(message)));
+}
 
 // Mobile: bottom sheet with the actions.
 Future<void> showTrackActions(BuildContext context, Track track) async {
-  final liked = context.read<FavoritesService>().isLiked(track.id);
-  final offline = context.read<AudioCacheService>().isOffline(track.id);
-  final actions = _actionsFor(track, liked: liked, offline: offline);
-  await showModalBottomSheet(
-    context: context,
-    builder: (ctx) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ListTile(
-              title: Text(track.title), subtitle: Text(track.artist ?? '')),
-          const Divider(height: 1),
-          for (final a in actions)
-            ListTile(
-              leading: Icon(a.icon),
-              title: Text(a.label),
-              onTap: () async {
-                Navigator.pop(ctx);
-                await a.run(context);
-              },
-            ),
-        ],
-      ),
+  final actions = _currentActions(context, track);
+  await showAppSheet<void>(
+    context,
+    header: ListTile(
+      title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      subtitle: Text(track.artist ?? '',
+          maxLines: 1, overflow: TextOverflow.ellipsis),
     ),
+    children: (ctx) => [
+      for (final a in actions)
+        ListTile(
+          leading: Icon(a.icon),
+          title: Text(a.label),
+          onTap: () async {
+            Navigator.pop(ctx);
+            if (context.mounted) await a.run(context);
+          },
+        ),
+    ],
   );
 }
 
 // Desktop: popup menu at the pointer (right-click).
 Future<void> showTrackContextMenu(
     BuildContext context, Track track, Offset globalPos) async {
-  final liked = context.read<FavoritesService>().isLiked(track.id);
-  final offline = context.read<AudioCacheService>().isOffline(track.id);
-  final actions = _actionsFor(track, liked: liked, offline: offline);
+  final actions = _currentActions(context, track);
   final overlay = Overlay.of(context).context.findRenderObject() as RenderBox;
   final selected = await showMenu<int>(
     context: context,
@@ -113,35 +144,31 @@ Future<void> addToPlaylistFlow(BuildContext context, Track track) async {
   final api = context.read<ApiClient>();
   final playlists = await api.playlists();
   if (!context.mounted) return;
-  await showModalBottomSheet(
-    context: context,
-    builder: (ctx) => SafeArea(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ListTile(
-            leading: const Icon(Icons.add),
-            title: const Text('New playlist…'),
-            onTap: () async {
-              final name = await _promptName(ctx);
-              if (name == null || name.isEmpty) return;
-              final pl = await api.createPlaylist(name);
-              await api.addToPlaylist(pl.id, track.id);
-              if (ctx.mounted) Navigator.pop(ctx);
-            },
-          ),
-          for (final pl in playlists)
-            ListTile(
-              leading: const Icon(Icons.queue_music),
-              title: Text(pl.name),
-              onTap: () async {
-                await api.addToPlaylist(pl.id, track.id);
-                if (ctx.mounted) Navigator.pop(ctx);
-              },
-            ),
-        ],
+  await showAppSheet<void>(
+    context,
+    header: const ListTile(title: Text('Add to playlist')),
+    children: (ctx) => [
+      ListTile(
+        leading: const Icon(Icons.add),
+        title: const Text('New playlist…'),
+        onTap: () async {
+          final name = await _promptName(ctx);
+          if (name == null || name.isEmpty) return;
+          final pl = await api.createPlaylist(name);
+          await api.addToPlaylist(pl.id, track.id);
+          if (ctx.mounted) Navigator.pop(ctx);
+        },
       ),
-    ),
+      for (final pl in playlists)
+        ListTile(
+          leading: const Icon(Icons.queue_music),
+          title: Text(pl.name),
+          onTap: () async {
+            await api.addToPlaylist(pl.id, track.id);
+            if (ctx.mounted) Navigator.pop(ctx);
+          },
+        ),
+    ],
   );
 }
 

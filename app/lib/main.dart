@@ -151,6 +151,8 @@ class _MusicAppState extends State<MusicApp> {
                   .read<RemoteService>()
                   .connect(widget.identity.id, widget.identity.name);
               context.read<FavoritesService>().load();
+              // Pick unfinished offline downloads back up.
+              context.read<AudioCacheService>().resume();
             });
           }
           if (!api.isLoggedIn) _wasLoggedIn = false;

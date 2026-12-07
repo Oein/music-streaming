@@ -588,23 +588,10 @@ class PlayerService extends ChangeNotifier {
   }
 
   Future<AudioSource> _cachedSourceFor(Track t) async {
-    if (cache.ready && cache.isCached(t.id)) {
-      final uri = await cache.getOrFetch(t.id);
-      return _sourceFor(t, cachedUri: uri);
-    }
-    return _sourceFor(t);
+    return _sourceFor(t, cachedUri: cache.localUri(t.id));
   }
 
-  Map<String, dynamic> _trackJson(Track t) => {
-        'id': t.id,
-        'title': t.title,
-        'artist': t.artist,
-        'albumId': t.albumId,
-        'trackNo': t.trackNo,
-        'duration': t.duration,
-        'format': t.format,
-        'coverArtId': t.coverArtId,
-      };
+  Map<String, dynamic> _trackJson(Track t) => t.toJson();
 
   // Report local playback so controllers can display it. Only meaningful when
   // this device is actually playing locally (not mirroring a remote target).

@@ -58,6 +58,17 @@ class Track {
         format: j['format'] as String,
         coverArtId: j['coverArtId'] as int?,
       );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'artist': artist,
+        'albumId': albumId,
+        'trackNo': trackNo,
+        'duration': duration,
+        'format': format,
+        'coverArtId': coverArtId,
+      };
 }
 
 class Playlist {

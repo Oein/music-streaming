@@ -1,9 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../cache/audio_cache_service.dart';
 import '../models/models.dart';
 import '../player/player_service.dart';
 import '../screens/track_actions.dart';
+import 'download_button.dart';
 
 class TrackTile extends StatelessWidget {
   final Track track;
@@ -52,12 +52,7 @@ class TrackTile extends StatelessWidget {
                             color: Theme.of(context).colorScheme.primary)
                         : null),
               ),
-              if (context.watch<AudioCacheService>().isOffline(track.id))
-                const Padding(
-                  padding: EdgeInsets.only(left: 4),
-                  child:
-                      Icon(Icons.download_done, size: 14, color: Colors.green),
-                ),
+              DownloadBadge(trackId: track.id),
             ],
           ),
           subtitle: track.artist != null

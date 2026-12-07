@@ -5,6 +5,7 @@ import 'package:provider/provider.dart';
 import '../api/api_client.dart';
 import '../models/models.dart';
 import '../player/player_service.dart';
+import '../widgets/download_button.dart';
 import '../widgets/track_tile.dart';
 import '../widgets/mini_player.dart';
 
@@ -75,12 +76,20 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                                 style: Theme.of(context).textTheme.titleLarge),
                             Text(widget.album.albumArtist ?? ''),
                             const SizedBox(height: 8),
-                            FilledButton.icon(
-                              onPressed: () => context
-                                  .read<PlayerService>()
-                                  .playQueue(tracks, startIndex: 0),
-                              icon: const Icon(Icons.play_arrow),
-                              label: const Text('Play'),
+                            // Wraps onto a second line on narrow phones.
+                            Wrap(
+                              spacing: 8,
+                              runSpacing: 4,
+                              children: [
+                                FilledButton.icon(
+                                  onPressed: () => context
+                                      .read<PlayerService>()
+                                      .playQueue(tracks, startIndex: 0),
+                                  icon: const Icon(Icons.play_arrow),
+                                  label: const Text('Play'),
+                                ),
+                                DownloadAllButton(tracks: tracks),
+                              ],
                             ),
                           ],
                         ),

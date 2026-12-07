@@ -1,24 +1,22 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../widgets/app_sheet.dart';
 import 'remote_service.dart';
 
 // Bottom sheet listing all online devices. Selecting one routes playback
 // controls to that device; selecting "This device" plays locally.
 Future<void> showDevicePicker(BuildContext context) async {
-  await showModalBottomSheet(
-    context: context,
-    builder: (context) => Consumer<RemoteService>(
-      builder: (context, remote, _) {
-        final others =
-            remote.devices.where((d) => d.id != remote.deviceId).toList();
-        return SafeArea(
-          child: Column(
+  await showAppSheet<void>(
+    context,
+    header: const ListTile(title: Text('Play on')),
+    children: (context) => [
+      Consumer<RemoteService>(
+        builder: (context, remote, _) {
+          final others =
+              remote.devices.where((d) => d.id != remote.deviceId).toList();
+          return Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Padding(
-                padding: EdgeInsets.all(16),
-                child: Text('Play on', style: TextStyle(fontSize: 16)),
-              ),
               ListTile(
                 leading: const Icon(Icons.smartphone),
                 title: const Text('This device'),
@@ -50,11 +48,10 @@ Future<void> showDevicePicker(BuildContext context) async {
                   child: Text('No other devices online.',
                       style: TextStyle(color: Colors.grey)),
                 ),
-              const SizedBox(height: 12),
             ],
-          ),
-        );
-      },
-    ),
+          );
+        },
+      ),
+    ],
   );
 }

@@ -137,6 +137,9 @@ class ApiClient extends ChangeNotifier {
           .map((e) => Track.fromJson(e))
           .toList();
 
+  Future<Track> track(int id) async =>
+      Track.fromJson(await _get('/api/tracks/$id') as Map<String, dynamic>);
+
   // --- Playlists ---
   Future<List<Playlist>> playlists() async =>
       (await _get('/api/playlists') as List)

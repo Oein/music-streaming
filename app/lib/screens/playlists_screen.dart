@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../api/api_client.dart';
+import '../cache/audio_cache_service.dart';
 import '../models/models.dart';
+import 'downloads_screen.dart';
 import 'liked_songs_screen.dart';
 import 'playlist_detail_screen.dart';
 
@@ -47,6 +49,32 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
     setState(_reload);
   }
 
+  // Entries that always exist, even when empty: Liked Songs and (where the
+  // platform can store audio) Downloads.
+  List<Widget> _builtIn(BuildContext context) {
+    final cache = context.watch<AudioCacheService>();
+    return [
+      ListTile(
+        leading: const Icon(Icons.favorite, color: Colors.redAccent),
+        title: const Text('Liked Songs'),
+        onTap: () => Navigator.push(
+          context,
+          MaterialPageRoute(builder: (_) => const LikedSongsScreen()),
+        ),
+      ),
+      if (cache.supported)
+        ListTile(
+          leading: const Icon(Icons.download_done, color: Colors.green),
+          title: const Text('Downloads'),
+          subtitle: Text('${cache.offlineCount} tracks'),
+          onTap: () => Navigator.push(
+            context,
+            MaterialPageRoute(builder: (_) => const DownloadsScreen()),
+          ),
+        ),
+    ];
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -56,34 +84,14 @@ class _PlaylistsScreenState extends State<PlaylistsScreen> {
           if (snap.connectionState != ConnectionState.done) {
             return const Center(child: CircularProgressIndicator());
           }
+          // Offline (request failed) still shows the built-in entries.
           final playlists = snap.data ?? [];
-          if (playlists.isEmpty) {
-            return ListView(children: [
-              ListTile(
-                leading: const Icon(Icons.favorite, color: Colors.redAccent),
-                title: const Text('Liked Songs'),
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (_) => const LikedSongsScreen()),
-                ),
-              ),
-            ]);
-          }
+          final builtIn = _builtIn(context);
           return ListView.builder(
-            itemCount: playlists.length + 1,
+            itemCount: builtIn.length + playlists.length,
             itemBuilder: (context, i) {
-              if (i == 0) {
-                return ListTile(
-                  leading: const Icon(Icons.favorite, color: Colors.redAccent),
-                  title: const Text('Liked Songs'),
-                  onTap: () => Navigator.push(
-                    context,
-                    MaterialPageRoute(builder: (_) => const LikedSongsScreen()),
-                  ),
-                );
-              }
-              i -= 1;
-              final p = playlists[i];
+              if (i < builtIn.length) return builtIn[i];
+              final p = playlists[i - builtIn.length];
               return ListTile(
                 leading: const Icon(Icons.queue_music),
                 title: Text(p.name),
