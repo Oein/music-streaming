@@ -3,12 +3,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
 import '../lib/models/lyrics.dart';
+import '../lib/models/toss_panel_lyrics_motion.dart';
 import '../lib/player/player_service.dart';
 import '../lib/widgets/lyrics_view.dart';
+import '../lib/widgets/karaoke_line.dart';
 
 class _Player extends ChangeNotifier implements PlayerService {
   @override
   Duration position = Duration.zero;
+
+  @override
+  Duration get precisePosition => position;
+  @override
+  bool get hasContinuousPosition => false;
+  @override
+  Duration get duration => const Duration(seconds: 30);
 
   @override
   Future<void> seek(Duration value) async {
@@ -31,6 +40,114 @@ void main() {
     expect(
         lines.map((line) => line.position!.inMilliseconds), [1250, 1750, 2875]);
     expect(lines.map((line) => line.text), ['가사', '', '가사']);
+  });
+
+  test('Enhanced LRC preserves inline times, offset and cleared text', () {
+    final lines = parseLyrics(synced: '''
+[offset:+100]
+[00:02.00][00:06.00] <00:02.00>안<00:02.40>녕<00:02.95>
+''');
+    expect(lines.map((line) => line.text), ['안녕', '안녕']);
+    expect(lines.first.endMs, 2850);
+    expect(lines[1].segments.map((word) => (word.start, word.end)),
+        [(0, 1), (1, 2)]);
+    expect(lines[1].segments.map((word) => word.startMs), [5900, 6300]);
+  });
+
+  test('Lyricsfile preserves word bounds and falls back to LRC', () {
+    final lines = parseLyrics(
+      synced: '[00:02.00]Fallback',
+      lyricsfile: '''
+version: "1.0"
+lines:
+- text: 불빛을 따라
+  start_ms: 2000
+  end_ms: 4400
+  words:
+  - text: 불빛을
+    start_ms: 2000
+    end_ms: 2800
+  - text: 따라
+    start_ms: 3300
+''',
+    );
+    expect(lines.single.text, '불빛을 따라');
+    expect(lines.single.endMs, 4400);
+    expect(lines.single.segments.map((word) => (word.start, word.end)),
+        [(0, 3), (4, 6)]);
+    expect(lines.single.segments.first.endMs, 2800);
+    expect(
+        parseLyrics(synced: '[00:02.00]Fallback', lyricsfile: '[').single.text,
+        'Fallback');
+  });
+
+  testWidgets('switches from a timed karaoke line to standard lyrics on seek',
+      (tester) async {
+    final player = _Player();
+    addTearDown(player.dispose);
+    final lines = parseLyrics(synced: '''
+[00:00.00]<00:00.00>안<00:00.40>녕<00:02.00>
+[00:03.00]Standard line
+''');
+    await tester.pumpWidget(
+      ChangeNotifierProvider<PlayerService>.value(
+        value: player,
+        child: MaterialApp(
+          home: Scaffold(body: LyricsView(lines: lines)),
+        ),
+      ),
+    );
+    await player.seek(const Duration(milliseconds: 580));
+    await tester.pumpAndSettle();
+    expect(find.byType(KaraokeLine), findsOneWidget);
+    expect(find.text('안녕'), findsOneWidget);
+    expect(TossPanelLyricsMotion.segmentFill(400, 2000, 580), 0.12);
+
+    await player.seek(const Duration(seconds: 3));
+    await tester.pumpAndSettle();
+    expect(find.byType(KaraokeLine), findsNothing);
+    expect(find.text('Standard line'), findsOneWidget);
+  });
+
+  testWidgets('intro and interlude share the first lyric row anchor',
+      (tester) async {
+    final player = _Player();
+    addTearDown(player.dispose);
+    final lines = parseLyrics(synced: '''
+[00:12.00]First line
+[00:16.00]Second line
+[00:19.00]
+[00:27.00]Third line
+''');
+    await tester.pumpWidget(
+      ChangeNotifierProvider<PlayerService>.value(
+        value: player,
+        child: MaterialApp(
+          home: Scaffold(body: LyricsView(lines: lines)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final gap = find.bySemanticsLabel('Instrumental break');
+    expect(gap, findsOneWidget);
+    final introTop = tester.getTopLeft(gap).dy;
+    expect(
+        tester.getTopLeft(find.text('First line')).dy, greaterThan(introTop));
+
+    await player.seek(const Duration(seconds: 12));
+    await tester.pumpAndSettle();
+    expect(gap, findsNothing);
+    expect(tester.getTopLeft(find.text('First line')).dy, closeTo(introTop, 1));
+
+    await player.seek(const Duration(seconds: 23));
+    await tester.pumpAndSettle();
+    expect(gap, findsOneWidget);
+    expect(tester.getTopLeft(gap).dy, closeTo(introTop, 1));
+
+    await player.seek(const Duration(seconds: 27));
+    await tester.pumpAndSettle();
+    expect(gap, findsNothing);
+    expect(tester.getTopLeft(find.text('Third line')).dy, closeTo(introTop, 1));
   });
 
   testWidgets('manual browsing can return to the playing line', (tester) async {

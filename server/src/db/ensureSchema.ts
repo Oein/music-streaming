@@ -7,6 +7,13 @@ import { prisma } from "./client.js";
 // prisma/schema.prisma --script`), made idempotent, so a later `db push` sees
 // no difference. Keep it in sync when these models change.
 const STATEMENTS = [
+  `CREATE TABLE IF NOT EXISTS "TrackLyrics" (
+    "trackId" INTEGER NOT NULL PRIMARY KEY,
+    "text" TEXT NOT NULL,
+    "synced" BOOLEAN NOT NULL,
+    "lyricsfile" TEXT,
+    CONSTRAINT "TrackLyrics_trackId_fkey" FOREIGN KEY ("trackId") REFERENCES "Track" ("id") ON DELETE CASCADE ON UPDATE CASCADE
+  )`,
   `CREATE TABLE IF NOT EXISTS "ListenEvent" (
     "id" INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT,
     "clientId" TEXT NOT NULL,
@@ -30,4 +37,8 @@ const STATEMENTS = [
 
 export async function ensureSchema(): Promise<void> {
   for (const sql of STATEMENTS) await prisma.$executeRawUnsafe(sql);
+  const columns = await prisma.$queryRaw<{ name: string }[]>`PRAGMA table_info("TrackLyrics")`;
+  if (!columns.some(({ name }) => name === "lyricsfile")) {
+    await prisma.$executeRaw`ALTER TABLE "TrackLyrics" ADD COLUMN "lyricsfile" TEXT`;
+  }
 }

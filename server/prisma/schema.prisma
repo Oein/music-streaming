@@ -61,6 +61,15 @@ model Track {
   playlistTracks PlaylistTrack[]
   favorite       FavoriteTrack?
   listens        ListenEvent[]
+  lyrics         TrackLyrics?
+}
+
+model TrackLyrics {
+  trackId    Int     @id
+  track      Track   @relation(fields: [trackId], references: [id], onDelete: Cascade)
+  text       String
+  synced     Boolean
+  lyricsfile String?
 }
 
 model CoverArt {

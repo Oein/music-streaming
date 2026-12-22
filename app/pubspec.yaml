@@ -1,7 +1,7 @@
 name: musicplayer
 description: Personal music streaming client (Android / iOS / macOS / Web).
 publish_to: "none"
-version: 0.1.0+1
+version: 0.4.0+3
 
 environment:
   sdk: ">=3.4.0 <4.0.0"
@@ -10,6 +10,11 @@ dependencies:
   flutter:
     sdk: flutter
   http: ^1.2.2
+  yaml: ^3.1.3
+  file_selector: ^1.1.0
+  # Match the existing iOS 13 and macOS 10.15 deployment targets.
+  file_selector_ios: 0.5.3+6
+  file_selector_macos: 0.9.5+1
   just_audio: ^0.9.42
   audio_service: ^0.18.15
   audio_session: ^0.1.25
@@ -28,3 +33,10 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/fonts/Pretendard-OFL.txt
+  fonts:
+    - family: Pretendard
+      fonts:
+        - asset: assets/fonts/Pretendard-Bold.otf
+          weight: 700

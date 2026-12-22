@@ -1,6 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
@@ -13,9 +16,11 @@ import '../remote/remote_service.dart';
 import '../remote/device_picker.dart';
 import '../favorites/favorites_service.dart';
 import '../settings/settings_service.dart';
+import '../widgets/app_sheet.dart';
 import '../widgets/blurred_background.dart';
 import '../widgets/marquee_text.dart';
 import '../widgets/lyrics_view.dart';
+import 'lyrics_search_dialog.dart';
 import 'queue_screen.dart';
 import 'track_actions.dart' show addToPlaylistFlow;
 
@@ -57,6 +62,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   int _lyricsRequest = 0;
   bool _showLyrics = true;
   bool _lyricsFailed = false;
+  int? _savingLyricsFor;
+  bool _restoreBrowserMenu = false;
   List<LyricLine>? _lyrics;
 
   Future<void> _loadLyrics(ApiClient api, int? trackId) async {
@@ -67,21 +74,172 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     try {
       final data =
           await api.lyrics(trackId).timeout(const Duration(seconds: 10));
-      lines = parseLyrics(synced: data.synced, plain: data.plain);
+      lines = parseLyrics(
+          synced: data.synced, plain: data.plain, lyricsfile: data.lyricsfile);
     } catch (_) {
       lines = [];
       failed = true;
     }
-    if (!mounted || request != _lyricsRequest) return;
+    if (!mounted || request != _lyricsRequest || _lyricsTrackId != trackId)
+      return;
     setState(() {
       _lyrics = lines;
       _lyricsFailed = failed;
     });
   }
 
+  bool get _hasLyrics => _lyrics?.isNotEmpty ?? false;
+
+  void _toggleLyrics() => setState(() => _showLyrics = !_showLyrics);
+
+  void _refreshLyrics(ApiClient api, Track track) {
+    if (_lyricsTrackId != track.id) return;
+    setState(() {
+      _lyrics = null;
+      _lyricsFailed = false;
+    });
+    unawaited(_loadLyrics(api, track.id));
+  }
+
+  Future<void> _showLyricsMenu(ApiClient api, Track track) async {
+    final saving = _savingLyricsFor != null;
+    final status = saving
+        ? 'Saving lyrics…'
+        : _lyricsFailed
+            ? 'Could not load lyrics'
+            : _lyrics == null
+                ? 'Looking up lyrics…'
+                : _hasLyrics
+                    ? 'Lyrics'
+                    : 'No lyrics available';
+    await showAppSheet<void>(
+      context,
+      header: ListTile(title: Text(status), subtitle: Text(track.title)),
+      children: (sheetContext) => [
+        if (_hasLyrics)
+          ListTile(
+            leading: Icon(
+                _showLyrics ? Icons.album_outlined : Icons.lyrics_outlined),
+            title: Text(_showLyrics ? 'Show album cover' : 'Show lyrics'),
+            onTap: () {
+              Navigator.pop(sheetContext);
+              _toggleLyrics();
+            },
+          ),
+        ListTile(
+          leading: const Icon(Icons.upload_file),
+          title: const Text('Import LRC file'),
+          enabled: !saving,
+          onTap: saving
+              ? null
+              : () {
+                  Navigator.pop(sheetContext);
+                  unawaited(_importLyrics(api, track));
+                },
+        ),
+        ListTile(
+          leading: const Icon(Icons.manage_search),
+          title: const Text('Find lyrics online'),
+          enabled: !saving,
+          onTap: saving
+              ? null
+              : () {
+                  Navigator.pop(sheetContext);
+                  unawaited(_matchLyrics(api, track));
+                },
+        ),
+        if (_lyricsFailed)
+          ListTile(
+            leading: const Icon(Icons.refresh),
+            title: const Text('Retry lookup'),
+            onTap: () {
+              Navigator.pop(sheetContext);
+              _refreshLyrics(api, track);
+            },
+          ),
+      ],
+    );
+  }
+
+  Future<void> _importLyrics(ApiClient api, Track track) async {
+    try {
+      final file = await openFile(acceptedTypeGroups: const [
+        XTypeGroup(
+          label: 'LRC lyrics',
+          extensions: ['lrc'],
+          mimeTypes: ['text/*', 'application/octet-stream'],
+          uniformTypeIdentifiers: ['public.data'],
+        ),
+      ]);
+      if (file == null || !mounted) return;
+      if (!file.name.toLowerCase().endsWith('.lrc') ||
+          await file.length() > 256 * 1024) {
+        throw const FormatException('Choose an LRC file up to 256 KB.');
+      }
+      final lrc = utf8.decode(await file.readAsBytes());
+      if (lrc.contains('\u0000') ||
+          !parseLyrics(synced: lrc)
+              .any((line) => line.position != null && line.text.isNotEmpty)) {
+        throw const FormatException('The LRC file needs timestamped lyrics.');
+      }
+      if (mounted) await _saveLyrics(api, track, lrc: lrc);
+    } on FormatException catch (error) {
+      _lyricsMessage(error.message);
+    } catch (_) {
+      _lyricsMessage('Could not open the LRC file.');
+    }
+  }
+
+  Future<void> _matchLyrics(ApiClient api, Track track) async {
+    final id = await showDialog<int>(
+      context: context,
+      builder: (_) => LyricsSearchDialog(api: api, track: track),
+    );
+    if (mounted && id != null) await _saveLyrics(api, track, lrclibId: id);
+  }
+
+  Future<void> _saveLyrics(ApiClient api, Track track,
+      {String? lrc, int? lrclibId}) async {
+    if (_savingLyricsFor != null) return;
+    setState(() => _savingLyricsFor = track.id);
+    try {
+      final data = await api
+          .saveLyrics(track.id, lrc: lrc, lrclibId: lrclibId)
+          .timeout(const Duration(seconds: 12));
+      if (!mounted) return;
+      if (_lyricsTrackId == track.id) {
+        _lyricsRequest++;
+        setState(() {
+          _lyrics = parseLyrics(
+              synced: data.synced,
+              plain: data.plain,
+              lyricsfile: data.lyricsfile);
+          _lyricsFailed = false;
+          _showLyrics = true;
+        });
+      }
+      _lyricsMessage('Lyrics saved for ${track.title}.');
+    } catch (_) {
+      _lyricsMessage('Could not save lyrics for ${track.title}.');
+    } finally {
+      if (mounted) setState(() => _savingLyricsFor = null);
+    }
+  }
+
+  void _lyricsMessage(String message) {
+    if (mounted) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(message)));
+    }
+  }
+
   @override
   void initState() {
     super.initState();
+    if (kIsWeb && BrowserContextMenu.enabled) {
+      _restoreBrowserMenu = true;
+      unawaited(BrowserContextMenu.disableContextMenu());
+    }
     // Hide the status/navigation bars (and any OS taskbar) for a fullscreen
     // player; swiping brings them back temporarily (immersiveSticky).
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
@@ -92,6 +250,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   @override
   void dispose() {
     _idleTimer?.cancel();
+    if (_restoreBrowserMenu) unawaited(BrowserContextMenu.enableContextMenu());
     // Restore the app's normal edge-to-edge chrome on the way out.
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
@@ -123,7 +282,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
       _lyricsFailed = false;
       unawaited(_loadLyrics(api, track?.id));
     }
-    final lyricsVisible = _showLyrics && (_lyrics?.isNotEmpty ?? false);
+    final lyricsVisible = _showLyrics && _hasLyrics;
+    final waiting = !_lyricsFailed && _lyrics == null;
+    final saving = _savingLyricsFor == track?.id && track != null;
 
     final size = MediaQuery.of(context).size;
     // System insets (landscape notch / cutout, home indicator, status bar).
@@ -165,23 +326,42 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                             style: TextStyle(color: Colors.white70)))
                     : LayoutBuilder(
                         builder: (context, c) {
+                          final Widget stage;
                           if (lyricsVisible) {
-                            return _LyricsLayout(
+                            stage = _LyricsLayout(
+                              key: const ValueKey("lyrics"),
                               track: track,
                               api: api,
                               lines: _lyrics!,
+                              onCoverTap: _toggleLyrics,
+                              onLyricsMenu: () => _showLyricsMenu(api, track),
                             );
+                          } else {
+                            final ratio = c.maxWidth / c.maxHeight;
+                            final onCoverTap =
+                                _hasLyrics ? _toggleLyrics : null;
+                            final Widget cover;
+                            if (ratio > 1.25) {
+                              cover = _HorizontalLayout(
+                                  track: track,
+                                  api: api,
+                                  onCoverTap: onCoverTap);
+                            } else if (ratio < 0.85) {
+                              cover = _VerticalLayout(
+                                  track: track,
+                                  api: api,
+                                  onCoverTap: onCoverTap);
+                            } else {
+                              cover = _SquareLayout(
+                                  track: track,
+                                  api: api,
+                                  onCoverTap: onCoverTap);
+                            }
+                            stage = KeyedSubtree(
+                                key: const ValueKey("cover"), child: cover);
                           }
-                          final ratio = c.maxWidth / c.maxHeight;
-                          // Wide → landscape (reference), tall → portrait,
-                          // in-between → square.
-                          if (ratio > 1.25) {
-                            return _HorizontalLayout(track: track, api: api);
-                          }
-                          if (ratio < 0.85) {
-                            return _VerticalLayout(track: track, api: api);
-                          }
-                          return _SquareLayout(track: track, api: api);
+                          return _PlayerStage(
+                              key: ValueKey(track.id), child: stage);
                         },
                       ),
               ),
@@ -234,36 +414,51 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                               ),
                             const Spacer(),
                             if (track != null)
-                              IconButton(
-                                tooltip: _lyricsFailed
-                                    ? 'Retry lyrics'
-                                    : _lyrics == null
-                                        ? 'Loading lyrics'
-                                        : _lyrics!.isEmpty
-                                            ? 'No lyrics available'
-                                            : lyricsVisible
-                                                ? 'Hide lyrics'
-                                                : 'Show lyrics',
-                                icon: Icon(
-                                  lyricsVisible
-                                      ? Icons.lyrics
-                                      : Icons.lyrics_outlined,
-                                  color: lyricsVisible
-                                      ? Colors.white
-                                      : Colors.white70,
+                              GestureDetector(
+                                onLongPress: () => _showLyricsMenu(api, track),
+                                onSecondaryTap: () =>
+                                    _showLyricsMenu(api, track),
+                                child: Tooltip(
+                                  triggerMode: TooltipTriggerMode.manual,
+                                  message: saving
+                                      ? 'Saving lyrics…'
+                                      : waiting
+                                          ? 'Looking up lyrics…'
+                                          : _lyricsFailed
+                                              ? 'Could not load lyrics'
+                                              : !_hasLyrics
+                                                  ? 'No lyrics available'
+                                                  : lyricsVisible
+                                                      ? 'Hide lyrics'
+                                                      : 'Show lyrics',
+                                  child: IconButton(
+                                    onPressed: saving || waiting
+                                        ? null
+                                        : _hasLyrics
+                                            ? _toggleLyrics
+                                            : () => _showLyricsMenu(api, track),
+                                    icon: saving || waiting
+                                        ? const SizedBox.square(
+                                            dimension: 19,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                              color: Colors.white60,
+                                            ))
+                                        : Icon(
+                                            lyricsVisible
+                                                ? Icons.lyrics
+                                                : _hasLyrics
+                                                    ? Icons.lyrics_outlined
+                                                    : Icons
+                                                        .speaker_notes_off_outlined,
+                                            color: lyricsVisible
+                                                ? Colors.white
+                                                : _hasLyrics
+                                                    ? Colors.white70
+                                                    : Colors.white38,
+                                          ),
+                                  ),
                                 ),
-                                onPressed: _lyricsFailed
-                                    ? () {
-                                        setState(() {
-                                          _lyricsFailed = false;
-                                          _lyrics = null;
-                                        });
-                                        unawaited(_loadLyrics(api, track.id));
-                                      }
-                                    : (_lyrics?.isNotEmpty ?? false)
-                                        ? () => setState(
-                                            () => _showLyrics = !_showLyrics)
-                                        : null,
                               ),
                             if (track != null)
                               IconButton(
@@ -308,13 +503,58 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   }
 }
 
+class _PlayerStage extends StatelessWidget {
+  const _PlayerStage({super.key, required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
+    return AnimatedSwitcher(
+      duration:
+          reduceMotion ? Duration.zero : const Duration(milliseconds: 300),
+      switchInCurve: Curves.easeOutCubic,
+      switchOutCurve: Curves.easeInCubic,
+      transitionBuilder: (child, animation) => FadeTransition(
+        opacity: animation,
+        child: ScaleTransition(
+          scale: Tween(begin: 0.98, end: 1.0).animate(animation),
+          child: child,
+        ),
+      ),
+      layoutBuilder: (current, previous) => Stack(
+        fit: StackFit.expand,
+        children: [
+          for (final child in previous)
+            ExcludeSemantics(
+              child: IgnorePointer(
+                child: HeroMode(enabled: false, child: child),
+              ),
+            ),
+          if (current != null) current,
+        ],
+      ),
+      child: child,
+    );
+  }
+}
+
 class _LyricsLayout extends StatelessWidget {
-  const _LyricsLayout(
-      {required this.track, required this.api, required this.lines});
+  const _LyricsLayout({
+    super.key,
+    required this.track,
+    required this.api,
+    required this.lines,
+    required this.onCoverTap,
+    required this.onLyricsMenu,
+  });
 
   final Track track;
   final ApiClient api;
   final List<LyricLine> lines;
+  final VoidCallback onCoverTap;
+  final VoidCallback onLyricsMenu;
 
   @override
   Widget build(BuildContext context) {
@@ -323,7 +563,11 @@ class _LyricsLayout extends StatelessWidget {
       final height = constraints.maxHeight;
       final wide = width >= 700 || (width >= 540 && height < 460);
       final padding = (width * 0.045).clamp(12.0, wide ? 56.0 : 28.0);
-      final lyrics = LyricsView(key: ValueKey(track.id), lines: lines);
+      final lyrics = LyricsView(
+        key: ObjectKey(lines),
+        lines: lines,
+        onMenu: onLyricsMenu,
+      );
       final controller = _Controller(
         track: track,
         centered: true,
@@ -346,7 +590,12 @@ class _LyricsLayout extends StatelessWidget {
                   return Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      _CoverArt(track: track, api: api, size: cover),
+                      _CoverArt(
+                          track: track,
+                          api: api,
+                          size: cover,
+                          onTap: onCoverTap,
+                          tapLabel: "Enlarge album cover"),
                       SizedBox(height: 16 * scale),
                       _TrackInfo(
                           track: track,
@@ -366,7 +615,12 @@ class _LyricsLayout extends StatelessWidget {
               const SizedBox(height: 8),
               Row(
                 children: [
-                  _CoverArt(track: track, api: api, size: 48),
+                  _CoverArt(
+                      track: track,
+                      api: api,
+                      size: 48,
+                      onTap: onCoverTap,
+                      tapLabel: "Enlarge album cover"),
                   const SizedBox(width: 12),
                   Expanded(
                     child: _TrackInfo(
@@ -404,7 +658,9 @@ double _scaleFrom(double w, double h, double refW, double refH) =>
 class _HorizontalLayout extends StatelessWidget {
   final Track track;
   final ApiClient api;
-  const _HorizontalLayout({required this.track, required this.api});
+  final VoidCallback? onCoverTap;
+  const _HorizontalLayout(
+      {required this.track, required this.api, this.onCoverTap});
 
   @override
   Widget build(BuildContext context) {
@@ -426,7 +682,12 @@ class _HorizontalLayout extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.start,
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              _CoverArt(track: track, api: api, size: coverSize),
+              _CoverArt(
+                  track: track,
+                  api: api,
+                  size: coverSize,
+                  onTap: onCoverTap,
+                  tapLabel: 'Show lyrics'),
               SizedBox(width: 44 * scale),
               // Fill the entire remaining width — the title stretches across it.
               Expanded(
@@ -448,7 +709,9 @@ class _HorizontalLayout extends StatelessWidget {
 class _SquareLayout extends StatelessWidget {
   final Track track;
   final ApiClient api;
-  const _SquareLayout({required this.track, required this.api});
+  final VoidCallback? onCoverTap;
+  const _SquareLayout(
+      {required this.track, required this.api, this.onCoverTap});
 
   @override
   Widget build(BuildContext context) {
@@ -466,7 +729,12 @@ class _SquareLayout extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.center,
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
-              _CoverArt(track: track, api: api, size: coverSize),
+              _CoverArt(
+                  track: track,
+                  api: api,
+                  size: coverSize,
+                  onTap: onCoverTap,
+                  tapLabel: 'Show lyrics'),
               SizedBox(height: 28 * scale),
               _Details(
                   track: track,
@@ -486,7 +754,9 @@ class _SquareLayout extends StatelessWidget {
 class _VerticalLayout extends StatelessWidget {
   final Track track;
   final ApiClient api;
-  const _VerticalLayout({required this.track, required this.api});
+  final VoidCallback? onCoverTap;
+  const _VerticalLayout(
+      {required this.track, required this.api, this.onCoverTap});
 
   @override
   Widget build(BuildContext context) {
@@ -505,7 +775,12 @@ class _VerticalLayout extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               const Spacer(),
-              _CoverArt(track: track, api: api, size: coverSize),
+              _CoverArt(
+                  track: track,
+                  api: api,
+                  size: coverSize,
+                  onTap: onCoverTap,
+                  tapLabel: 'Show lyrics'),
               SizedBox(height: 36 * scale),
               _Details(
                   track: track,
@@ -554,45 +829,68 @@ class _CoverArt extends StatelessWidget {
   final Track track;
   final ApiClient api;
   final double size;
-  const _CoverArt({required this.track, required this.api, required this.size});
+  final VoidCallback? onTap;
+  final String? tapLabel;
+
+  const _CoverArt({
+    required this.track,
+    required this.api,
+    required this.size,
+    this.onTap,
+    this.tapLabel,
+  });
 
   @override
   Widget build(BuildContext context) {
-    return Hero(
-      tag: 'now-playing-cover',
-      child: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 500),
-        child: Container(
-          key: ValueKey(track.coverArtId),
-          width: size,
-          height: size,
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(16),
-            // Soft down-right drop shadow (reference's blurred shadow layer).
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.8),
-                blurRadius: 24,
-                offset: const Offset(6, 14),
-              ),
-            ],
-          ),
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(16),
-            child: track.coverArtId != null
-                ? CachedNetworkImage(
-                    imageUrl: api.coverUrl(track.coverArtId, size: 512),
-                    fit: BoxFit.cover,
-                  )
-                : Container(
-                    color: Colors.white10,
-                    child: const Icon(Icons.music_note,
-                        size: 96, color: Colors.white24),
-                  ),
-          ),
+    Widget cover = AnimatedSwitcher(
+      duration: const Duration(milliseconds: 500),
+      child: Container(
+        key: ValueKey(track.coverArtId),
+        width: size,
+        height: size,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(16),
+          // Soft down-right drop shadow (reference's blurred shadow layer).
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.8),
+              blurRadius: 24,
+              offset: const Offset(6, 14),
+            ),
+          ],
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(16),
+          child: track.coverArtId != null
+              ? CachedNetworkImage(
+                  imageUrl: api.coverUrl(track.coverArtId, size: 512),
+                  fit: BoxFit.cover,
+                )
+              : Container(
+                  color: Colors.white10,
+                  child: Icon(Icons.music_note,
+                      size: math.min(size * 0.45, 96), color: Colors.white24),
+                ),
         ),
       ),
     );
+    if (onTap != null) {
+      cover = Tooltip(
+        message: tapLabel!,
+        child: Semantics(
+          button: true,
+          child: Material(
+            type: MaterialType.transparency,
+            child: InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(16),
+              child: cover,
+            ),
+          ),
+        ),
+      );
+    }
+    return Hero(tag: 'now-playing-cover', child: cover);
   }
 }
 

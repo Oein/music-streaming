@@ -1,11 +1,13 @@
 import type { FastifyInstance } from "fastify";
 import sharp from "sharp";
-import { trackLyrics } from "../library/lyrics.js";
+import { Prisma } from "@prisma/client";
+import { isTimedLrc, lyricsById, searchLyrics, trackLyrics } from "../library/lyrics.js";
 import { requireAuth } from "../auth/auth.js";
 import { prisma } from "../db/client.js";
 
 // In-memory cache of converted WebP covers, keyed by `${id}:${size}`.
 const coverCache = new Map<string, Buffer>();
+const maxLyricsBytes = 256 * 1024;
 const coverKey = (id: number, size: number) => `${id}:${size}`;
 function getCoverCache(id: number, size: number): Buffer | undefined {
   return coverCache.get(coverKey(id, size));
@@ -104,6 +106,19 @@ export async function libraryRoutes(app: FastifyInstance) {
     return track;
   });
 
+  app.get("/api/lyrics/search", async (req, reply) => {
+    const query = (req.query as { q?: unknown }).q;
+    if (typeof query !== "string" || !query.trim() || query.length > 256) {
+      return reply.code(400).send({ error: "invalid search query" });
+    }
+    try {
+      return await searchLyrics(query.trim());
+    } catch (error) {
+      req.log.warn({ err: error }, "Could not search lyrics provider");
+      return reply.code(502).send({ error: "lyrics search unavailable" });
+    }
+  });
+
   app.get("/api/tracks/:id/lyrics", async (req, reply) => {
     const id = Number((req.params as { id: string }).id);
     if (!Number.isSafeInteger(id) || id < 1) {
@@ -111,15 +126,77 @@ export async function libraryRoutes(app: FastifyInstance) {
     }
     const track = await prisma.track.findUnique({
       where: { id },
-      include: { album: { select: { name: true } } },
+      include: {
+        album: { select: { name: true } },
+        lyrics: { select: { synced: true, text: true, lyricsfile: true } },
+      },
     });
     if (!track) return reply.code(404).send({ error: "not found" });
+    if (track.lyrics) {
+      const { synced, text, lyricsfile } = track.lyrics;
+      return { synced: synced ? text : null, plain: synced ? null : text, lyricsfile };
+    }
     try {
       return await trackLyrics(track);
     } catch (error) {
       req.log.warn({ err: error, trackId: id }, "Could not load lyrics");
       return reply.code(502).send({ error: "lyrics unavailable" });
     }
+  });
+
+  app.put("/api/tracks/:id/lyrics", async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    if (!Number.isSafeInteger(id) || id < 1) {
+      return reply.code(400).send({ error: "invalid track id" });
+    }
+    const { lrc, lrclibId } = (req.body ?? {}) as { lrc?: unknown; lrclibId?: unknown };
+    if (lrc !== undefined && lrclibId !== undefined) {
+      return reply.code(400).send({ error: "choose one lyrics source" });
+    }
+    let text: string;
+    let synced: boolean;
+    let lyricsfile: string | null = null;
+    if (typeof lrc === "string") {
+      if (Buffer.byteLength(lrc, "utf8") > maxLyricsBytes) {
+        return reply.code(413).send({ error: "lyrics exceed 256 KB" });
+      }
+      if (!isTimedLrc(lrc)) {
+        return reply.code(400).send({ error: "expected a timed UTF-8 LRC file" });
+      }
+      text = lrc;
+      synced = true;
+    } else if (typeof lrclibId === "number" && Number.isSafeInteger(lrclibId) && lrclibId > 0) {
+      const track = await prisma.track.findUnique({ where: { id }, select: { id: true } });
+      if (!track) return reply.code(404).send({ error: "not found" });
+      try {
+        const selected = await lyricsById(lrclibId);
+        text = selected.synced ?? selected.plain ?? "";
+        synced = selected.synced !== null;
+        lyricsfile = selected.lyricsfile ?? null;
+      } catch (error) {
+        req.log.warn({ err: error, trackId: id }, "Could not load selected lyrics");
+        return reply.code(502).send({ error: "lyrics provider unavailable" });
+      }
+      if (!text && !lyricsfile) return reply.code(404).send({ error: "lyrics not found" });
+      if (Buffer.byteLength(text, "utf8") > maxLyricsBytes) {
+        return reply.code(413).send({ error: "lyrics exceed 256 KB" });
+      }
+    } else {
+      return reply.code(400).send({ error: "expected a timed UTF-8 LRC file or LRCLIB ID" });
+    }
+    try {
+      await prisma.trackLyrics.upsert({
+        where: { trackId: id },
+        create: { trackId: id, text, synced, lyricsfile },
+        update: { text, synced, lyricsfile },
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2003") {
+        return reply.code(404).send({ error: "not found" });
+      }
+      throw error;
+    }
+    return { synced: synced ? text : null, plain: synced ? null : text, lyricsfile };
   });
 
   // Cover art as WebP (smaller than the stored JPEG/PNG). An optional ?size=

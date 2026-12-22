@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
+import '../models/lyrics.dart';
 import '../models/models.dart';
 
 // Formats each platform can decode natively. Sent to the server so it only
@@ -111,10 +112,40 @@ class ApiClient extends ChangeNotifier {
     return jsonDecode(utf8.decode(res.bodyBytes));
   }
 
-  Future<({String? synced, String? plain})> lyrics(int trackId) async {
+  Future<LyricsData> lyrics(int trackId) async {
     final data =
         await _get('/api/tracks/$trackId/lyrics') as Map<String, dynamic>;
-    return (synced: data['synced'] as String?, plain: data['plain'] as String?);
+    return (
+      synced: data['synced'] as String?,
+      plain: data['plain'] as String?,
+      lyricsfile: data['lyricsfile'] as String?
+    );
+  }
+
+  Future<List<LyricMatch>> searchLyrics(String query) async {
+    final results =
+        await _get('/api/lyrics/search?q=${Uri.encodeQueryComponent(query)}')
+            as List;
+    return results
+        .map((item) => LyricMatch.fromJson(item as Map<String, dynamic>))
+        .toList();
+  }
+
+  Future<LyricsData> saveLyrics(
+    int trackId, {
+    String? lrc,
+    int? lrclibId,
+  }) async {
+    final data = await _send(
+      'PUT',
+      '/api/tracks/$trackId/lyrics',
+      {if (lrc != null) 'lrc': lrc, if (lrclibId != null) 'lrclibId': lrclibId},
+    ) as Map<String, dynamic>;
+    return (
+      synced: data['synced'] as String?,
+      plain: data['plain'] as String?,
+      lyricsfile: data['lyricsfile'] as String?
+    );
   }
 
   Future<dynamic> _send(String method, String path, [Object? body]) async {
@@ -125,7 +156,9 @@ class ApiClient extends ChangeNotifier {
     final res = await http.Response.fromStream(streamed);
     if (res.statusCode >= 400)
       throw Exception('$method $path -> ${res.statusCode}');
-    return res.body.isEmpty ? null : jsonDecode(res.body);
+    return res.bodyBytes.isEmpty
+        ? null
+        : jsonDecode(utf8.decode(res.bodyBytes));
   }
 
   // --- Library ---

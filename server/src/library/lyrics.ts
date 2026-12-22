@@ -3,13 +3,34 @@ import { extname } from "node:path";
 import type { Track } from "@prisma/client";
 import { parseFile, TimestampFormat } from "music-metadata";
 
-type Lyrics = { synced: string | null; plain: string | null };
+type Lyrics = { synced: string | null; plain: string | null; lyricsfile?: string };
 const empty: Lyrics = { synced: null, plain: null };
 const cache = new Map<string, { expires: number; lyrics: Lyrics }>();
 const pending = new Map<string, Promise<Lyrics>>();
 let retryAfter = 0;
 
-async function lookup(url: URL): Promise<Lyrics> {
+export function isTimedLrc(lrc: string): boolean {
+  const leadingStamps = /^(?:\s*\[\d+:[0-5]\d(?:[.:]\d{1,3})?\])+/u;
+  return !lrc.includes("\0") && lrc.split(/\r?\n/).some((row) => {
+    const line = row.trim();
+    return leadingStamps.test(line) &&
+      line.replace(leadingStamps, "").replace(/<\d+:[0-5]\d(?:[.:]\d{1,3})?>/gu, "").trim().length > 0;
+  });
+}
+
+type LrclibRecord = {
+  id: number;
+  trackName: string;
+  artistName: string;
+  albumName: string;
+  duration: number;
+  syncedLyrics?: string;
+  plainLyrics?: string;
+  hasWordSync?: boolean;
+  lyricsfile?: string;
+};
+
+async function fetchLyrics(url: URL): Promise<Response> {
   if (Date.now() < retryAfter) throw new Error("Lyrics provider rate limited");
   const response = await fetch(url, {
     headers: { "User-Agent": "music-streaming/0.1 (https://github.com/Oein/music-streaming)" },
@@ -22,14 +43,40 @@ async function lookup(url: URL): Promise<Lyrics> {
   if (!response.ok && response.status !== 404) {
     throw new Error(`Lyrics provider returned ${response.status}`);
   }
-  let lyrics = empty;
-  if (response.ok) {
-    const data = await response.json() as { syncedLyrics?: string; plainLyrics?: string };
-    lyrics = {
-      synced: data.syncedLyrics?.trim() || null,
-      plain: data.plainLyrics?.trim() || null,
-    };
-  }
+  return response;
+}
+
+export async function searchLyrics(query: string) {
+  const url = new URL("https://lrclib.net/api/search");
+  url.searchParams.set("q", query);
+  const response = await fetchLyrics(url);
+  if (!response.ok) return [];
+  const records = await response.json() as LrclibRecord[];
+  return records.filter((record) => record.hasWordSync || record.syncedLyrics?.trim() || record.plainLyrics?.trim())
+    .map(({ id, trackName, artistName, albumName, duration, syncedLyrics, hasWordSync }) => ({
+      id, trackName, artistName, albumName, duration, synced: Boolean(hasWordSync || syncedLyrics?.trim()), wordSynced: hasWordSync === true,
+    }));
+}
+
+function recordLyrics(data: LrclibRecord): Lyrics {
+  const document = data.hasWordSync && typeof data.lyricsfile === "string" &&
+    Buffer.byteLength(data.lyricsfile, "utf8") <= 256 * 1024
+    ? data.lyricsfile : undefined;
+  return {
+    lyricsfile: document,
+    synced: data.syncedLyrics?.trim() || null,
+    plain: data.plainLyrics?.trim() || null,
+  };
+}
+
+export async function lyricsById(id: number): Promise<Lyrics> {
+  const response = await fetchLyrics(new URL(`https://lrclib.net/api/get/${id}`));
+  return response.ok ? recordLyrics(await response.json() as LrclibRecord) : empty;
+}
+
+async function lookup(url: URL): Promise<Lyrics> {
+  const response = await fetchLyrics(url);
+  const lyrics = response.ok ? recordLyrics(await response.json() as LrclibRecord) : empty;
   if (cache.size >= 512) cache.delete(cache.keys().next().value!);
   cache.set(url.href, { expires: Date.now() + 3600_000, lyrics });
   return lyrics;

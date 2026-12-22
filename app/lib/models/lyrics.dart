@@ -1,38 +1,167 @@
+import 'package:yaml/yaml.dart';
+
 class LyricLine {
-  const LyricLine(this.text, [this.position]);
+  const LyricLine(this.text,
+      [this.position, this.endMs, this.segments = const []]);
 
   final String text;
   final Duration? position;
+  final int? endMs;
+  final List<LyricSegment> segments;
 }
 
+class LyricSegment {
+  const LyricSegment(this.start, this.end, this.startMs, this.endMs);
+
+  final int start;
+  final int end;
+  final int startMs;
+  final int? endMs;
+}
+
+typedef LyricsData = ({String? synced, String? plain, String? lyricsfile});
+
 final _timestamp = RegExp(r'\[(\d+):([0-5]\d)(?:[.:](\d{1,3}))?\]');
+final _inlineTimestamp = RegExp(r'<(\d+):([0-5]\d)(?:[.:](\d{1,3}))?>');
 final _offset = RegExp(r'\[offset:\s*([+-]?\d+)\s*\]', caseSensitive: false);
 final _metadata = RegExp(r'^\s*\[[a-z]+:[^\]]*\]\s*$', caseSensitive: false);
 
-List<LyricLine> parseLyrics({String? synced, String? plain}) {
+int _milliseconds(RegExpMatch stamp) =>
+    int.parse(stamp[1]!) * 60000 +
+    int.parse(stamp[2]!) * 1000 +
+    int.parse((stamp[3] ?? '').padRight(3, '0'));
+
+List<LyricLine> parseLyrics(
+    {String? synced, String? plain, String? lyricsfile}) {
+  final detailed = _parseLyricsfile(lyricsfile);
+  if (detailed.any((line) => line.segments.isNotEmpty)) return detailed;
+
   final offset = int.tryParse(_offset.firstMatch(synced ?? '')?[1] ?? '') ?? 0;
   final timed = <LyricLine>[];
   final untimed = <LyricLine>[];
   for (final row in (synced ?? '').replaceFirst('\uFEFF', '').split('\n')) {
     if (_metadata.hasMatch(row)) continue;
-    final stamps = _timestamp.allMatches(row);
-    final text = row.replaceAll(_timestamp, '').trim();
+    final stamps = _timestamp.allMatches(row).toList();
+    final content = row.replaceAll(_timestamp, '');
+    final text = content.replaceAll(_inlineTimestamp, '').trim();
     if (text.isNotEmpty) untimed.add(LyricLine(text));
+    if (stamps.isEmpty) continue;
+
+    final inline = _inlineTimestamp.allMatches(content).toList();
+    // Enhanced LRC follows Toss Panel's absolute word times. For a repeated
+    // line tag, replay the same offsets from that occurrence of the line.
+    final firstStart = _milliseconds(stamps.first);
     for (final stamp in stamps) {
-      final milliseconds = int.parse(stamp[1]!) * 60000 +
-          int.parse(stamp[2]!) * 1000 +
-          int.parse((stamp[3] ?? '').padRight(3, '0')) -
-          offset;
-      timed.add(LyricLine(text, Duration(milliseconds: milliseconds)));
+      final start = _milliseconds(stamp);
+      final shift = start - firstStart - offset;
+      final segments = <LyricSegment>[];
+      var cursor = content
+          .substring(0, inline.isEmpty ? 0 : inline.first.start)
+          .trimLeft()
+          .length;
+      int? end;
+      if (cursor > 0) {
+        segments.add(LyricSegment(0, cursor, start - offset, start - offset));
+      }
+      for (var index = 0; index < inline.length; index++) {
+        final tag = inline[index];
+        final next = index + 1 < inline.length ? inline[index + 1] : null;
+        final chunk = content.substring(tag.end, next?.start);
+        // Drop whitespace outside the final display string.
+        var begin = cursor;
+        if (begin == 0) begin = -(chunk.length - chunk.trimLeft().length);
+        final finish = (begin + chunk.length).clamp(0, text.length);
+        final from = _milliseconds(tag) + shift;
+        final to = next == null ? null : _milliseconds(next) + shift;
+        if (finish > begin.clamp(0, text.length)) {
+          segments
+              .add(LyricSegment(begin.clamp(0, text.length), finish, from, to));
+        } else if (next == null && chunk.trim().isEmpty) {
+          end = from;
+        }
+        cursor = finish;
+      }
+      timed.add(LyricLine(
+          text, Duration(milliseconds: start - offset), end, segments));
     }
   }
   if (timed.any((line) => line.text.isNotEmpty)) {
-    timed.sort((a, b) => a.position!.compareTo(b.position!));
-    return timed;
+    return timed..sort((a, b) => a.position!.compareTo(b.position!));
   }
+  if (detailed.isNotEmpty) return detailed;
   if (plain == null || plain.trim().isEmpty) return untimed;
   return [
     for (final row in plain.split('\n'))
       if (row.trim().isNotEmpty) LyricLine(row.trim()),
   ];
+}
+
+List<LyricLine> _parseLyricsfile(String? source) {
+  if (source == null || source.isEmpty) return [];
+  try {
+    final document = loadYaml(source);
+    if (document is! Map || document['lines'] is! List) return [];
+    final lines = <LyricLine>[];
+    for (final row in document['lines'] as List) {
+      if (row is! Map) continue;
+      final text = row['text'];
+      final start = row['start_ms'];
+      if (text is! String || start is! int || start < 0) continue;
+      final segments = <LyricSegment>[];
+      final words = row['words'];
+      if (words is List) {
+        var cursor = 0;
+        for (final word in words) {
+          if (word is! Map) continue;
+          final value = word['text'];
+          final from = word['start_ms'];
+          if (value is! String || value.isEmpty || from is! int || from < 0)
+            continue;
+          final index = text.indexOf(value, cursor);
+          if (index < 0) continue;
+          cursor = index + value.length;
+          segments.add(LyricSegment(
+              index, cursor, from, _endAfter(word['end_ms'], from)));
+        }
+      }
+      lines.add(LyricLine(text, Duration(milliseconds: start),
+          _endAfter(row['end_ms'], start), segments));
+    }
+    return lines..sort((a, b) => a.position!.compareTo(b.position!));
+  } on YamlException {
+    return [];
+  }
+}
+
+int? _endAfter(Object? value, int start) =>
+    value is int && value >= start ? value : null;
+
+class LyricMatch {
+  const LyricMatch({
+    required this.id,
+    required this.title,
+    required this.artist,
+    required this.album,
+    required this.duration,
+    required this.synced,
+    this.wordSynced = false,
+  });
+
+  factory LyricMatch.fromJson(Map<String, dynamic> json) => LyricMatch(
+        id: json['id'] as int,
+        title: json['trackName'] as String,
+        artist: json['artistName'] as String,
+        album: json['albumName'] as String? ?? '',
+        duration: Duration(seconds: (json['duration'] as num?)?.round() ?? 0),
+        synced: json['synced'] == true,
+        wordSynced: json['wordSynced'] == true,
+      );
+
+  final int id;
+  final String title;
+  final String artist;
+  final String album;
+  final Duration duration;
+  final bool synced;
+  final bool wordSynced;
 }

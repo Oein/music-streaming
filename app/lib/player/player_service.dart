@@ -242,6 +242,14 @@ class PlayerService extends ChangeNotifier {
     return _position;
   }
 
+  // just_audio estimates the local position between stream samples.
+  Duration get precisePosition => _remote ? position : _player.position;
+
+  bool get hasContinuousPosition =>
+      !_remote &&
+      _player.playing &&
+      _player.processingState == ProcessingState.ready;
+
   // When remoting, mirror the controlled device's queue (broadcast by it);
   // otherwise the local queue.
   List<Track> get queue {
@@ -271,7 +279,9 @@ class PlayerService extends ChangeNotifier {
   // The track loaded in the LOCAL player, regardless of the remote target.
   int? get _localTrackId {
     final idx = _player.currentIndex;
-    return idx != null && idx >= 0 && idx < _queue.length ? _queue[idx].id : null;
+    return idx != null && idx >= 0 && idx < _queue.length
+        ? _queue[idx].id
+        : null;
   }
 
   // Shuffle is a persistent mode (enable/disable), not a one-shot re-shuffle.
