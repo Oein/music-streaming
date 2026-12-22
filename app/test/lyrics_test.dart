@@ -42,6 +42,25 @@ void main() {
     expect(lines.map((line) => line.text), ['가사', '', '가사']);
   });
 
+  test('plain provider lyrics omit LRC metadata and keep annotations', () {
+    final lines = parseLyrics(
+      plain: '\uFEFF[ti:Title]\r\n[ar:Artist][al:Album]\r'
+          '[au:Writer]\n[by:Contributor]\n[Chorus]\nLyric',
+    );
+    expect(lines.map((line) => line.text), ['[Chorus]', 'Lyric']);
+    expect(lines.every((line) => line.position == null), isTrue);
+  });
+
+  test('timestamped metadata does not become a lyric or an interlude marker',
+      () {
+    final lines = parseLyrics(
+      plain: '[00:00.00][ti:Title]\n[00:01.00][au:Writer]\n'
+          '[00:04.00]Lyric\n[00:08.00]',
+    );
+    expect(lines.map((line) => line.text), ['Lyric', '']);
+    expect(lines.first.position, const Duration(seconds: 4));
+  });
+
   test('Enhanced LRC preserves inline times, offset and cleared text', () {
     final lines = parseLyrics(synced: '''
 [offset:+100]

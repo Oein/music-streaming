@@ -12,6 +12,7 @@ const STATEMENTS = [
     "text" TEXT NOT NULL,
     "synced" BOOLEAN NOT NULL,
     "lyricsfile" TEXT,
+    "source" TEXT,
     CONSTRAINT "TrackLyrics_trackId_fkey" FOREIGN KEY ("trackId") REFERENCES "Track" ("id") ON DELETE CASCADE ON UPDATE CASCADE
   )`,
   `CREATE TABLE IF NOT EXISTS "ListenEvent" (
@@ -40,5 +41,8 @@ export async function ensureSchema(): Promise<void> {
   const columns = await prisma.$queryRaw<{ name: string }[]>`PRAGMA table_info("TrackLyrics")`;
   if (!columns.some(({ name }) => name === "lyricsfile")) {
     await prisma.$executeRaw`ALTER TABLE "TrackLyrics" ADD COLUMN "lyricsfile" TEXT`;
+  }
+  if (!columns.some(({ name }) => name === "source")) {
+    await prisma.$executeRaw`ALTER TABLE "TrackLyrics" ADD COLUMN "source" TEXT`;
   }
 }

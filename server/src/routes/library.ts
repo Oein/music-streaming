@@ -128,13 +128,18 @@ export async function libraryRoutes(app: FastifyInstance) {
       where: { id },
       include: {
         album: { select: { name: true } },
-        lyrics: { select: { synced: true, text: true, lyricsfile: true } },
+        lyrics: { select: { synced: true, text: true, lyricsfile: true, source: true } },
       },
     });
     if (!track) return reply.code(404).send({ error: "not found" });
     if (track.lyrics) {
-      const { synced, text, lyricsfile } = track.lyrics;
-      return { synced: synced ? text : null, plain: synced ? null : text, lyricsfile };
+      const { synced, text, lyricsfile, source } = track.lyrics;
+      return {
+        synced: synced ? text : null,
+        plain: synced ? null : text,
+        lyricsfile,
+        source: source ?? (lyricsfile ? "lrclib" : "saved"),
+      };
     }
     try {
       return await trackLyrics(track);
@@ -155,6 +160,7 @@ export async function libraryRoutes(app: FastifyInstance) {
     }
     let text: string;
     let synced: boolean;
+    let source: "imported" | "lrclib";
     let lyricsfile: string | null = null;
     if (typeof lrc === "string") {
       if (Buffer.byteLength(lrc, "utf8") > maxLyricsBytes) {
@@ -164,6 +170,7 @@ export async function libraryRoutes(app: FastifyInstance) {
         return reply.code(400).send({ error: "expected a timed UTF-8 LRC file" });
       }
       text = lrc;
+      source = "imported";
       synced = true;
     } else if (typeof lrclibId === "number" && Number.isSafeInteger(lrclibId) && lrclibId > 0) {
       const track = await prisma.track.findUnique({ where: { id }, select: { id: true } });
@@ -173,6 +180,7 @@ export async function libraryRoutes(app: FastifyInstance) {
         text = selected.synced ?? selected.plain ?? "";
         synced = selected.synced !== null;
         lyricsfile = selected.lyricsfile ?? null;
+        source = "lrclib";
       } catch (error) {
         req.log.warn({ err: error, trackId: id }, "Could not load selected lyrics");
         return reply.code(502).send({ error: "lyrics provider unavailable" });
@@ -187,8 +195,8 @@ export async function libraryRoutes(app: FastifyInstance) {
     try {
       await prisma.trackLyrics.upsert({
         where: { trackId: id },
-        create: { trackId: id, text, synced, lyricsfile },
-        update: { text, synced, lyricsfile },
+        create: { trackId: id, text, synced, lyricsfile, source },
+        update: { text, synced, lyricsfile, source },
       });
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2003") {
@@ -196,7 +204,7 @@ export async function libraryRoutes(app: FastifyInstance) {
       }
       throw error;
     }
-    return { synced: synced ? text : null, plain: synced ? null : text, lyricsfile };
+    return { synced: synced ? text : null, plain: synced ? null : text, lyricsfile, source };
   });
 
   // Cover art as WebP (smaller than the stored JPEG/PNG). An optional ?size=

@@ -20,7 +20,7 @@ class _Api extends ApiClient {
 
   @override
   Future<LyricsData> lyrics(int trackId) async =>
-      (synced: lrc, plain: null, lyricsfile: null);
+      (synced: lrc, plain: null, lyricsfile: null, source: LyricsSource.lrclib);
 
   @override
   Future<List<LyricMatch>> searchLyrics(String query) async => const [
@@ -42,7 +42,12 @@ class _Api extends ApiClient {
   }) async {
     expect(trackId, 1);
     expect(lrclibId, 4);
-    return (synced: '[00:00.00]Matched lyric', plain: null, lyricsfile: null);
+    return (
+      synced: '[00:00.00]Matched lyric',
+      plain: null,
+      lyricsfile: null,
+      source: LyricsSource.lrclib
+    );
   }
 }
 
@@ -149,6 +154,7 @@ void main() {
     await tester.tap(find.text('Use lyrics'));
     await tester.pumpAndSettle();
     expect(find.text('Matched lyric'), findsOneWidget);
+    expect(find.text('Lyrics source · LRCLIB'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 }

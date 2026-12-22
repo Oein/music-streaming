@@ -3,7 +3,12 @@ import { extname } from "node:path";
 import type { Track } from "@prisma/client";
 import { parseFile, TimestampFormat } from "music-metadata";
 
-type Lyrics = { synced: string | null; plain: string | null; lyricsfile?: string };
+type Lyrics = {
+  synced: string | null;
+  plain: string | null;
+  lyricsfile?: string;
+  source?: "lrclib" | "sidecar" | "embedded";
+};
 const empty: Lyrics = { synced: null, plain: null };
 const cache = new Map<string, { expires: number; lyrics: Lyrics }>();
 const pending = new Map<string, Promise<Lyrics>>();
@@ -11,10 +16,12 @@ let retryAfter = 0;
 
 export function isTimedLrc(lrc: string): boolean {
   const leadingStamps = /^(?:\s*\[\d+:[0-5]\d(?:[.:]\d{1,3})?\])+/u;
-  return !lrc.includes("\0") && lrc.split(/\r?\n/).some((row) => {
+  const metadata = /^(?:\s*\[(?:ti|ar|al|au|by|offset|re|ve|length|id|la|language|tool):[^\]]*\])+\s*$/iu;
+  return !lrc.includes("\0") && lrc.split(/\r\n|\n|\r/).some((row) => {
     const line = row.trim();
-    return leadingStamps.test(line) &&
-      line.replace(leadingStamps, "").replace(/<\d+:[0-5]\d(?:[.:]\d{1,3})?>/gu, "").trim().length > 0;
+    if (!leadingStamps.test(line)) return false;
+    const text = line.replace(leadingStamps, "").replace(/<\d+:[0-5]\d(?:[.:]\d{1,3})?>/gu, "").trim();
+    return text.length > 0 && !metadata.test(text);
   });
 }
 
@@ -63,6 +70,7 @@ function recordLyrics(data: LrclibRecord): Lyrics {
     Buffer.byteLength(data.lyricsfile, "utf8") <= 256 * 1024
     ? data.lyricsfile : undefined;
   return {
+    source: "lrclib",
     lyricsfile: document,
     synced: data.syncedLyrics?.trim() || null,
     plain: data.plainLyrics?.trim() || null,
@@ -90,7 +98,7 @@ export async function trackLyrics(track: Track & { album: { name: string } | nul
       if (error.code === "ENOENT") return "";
       throw error;
     });
-    if (sidecar.trim()) return { synced: sidecar.trim(), plain: null };
+    if (sidecar.trim()) return { synced: sidecar.trim(), plain: null, source: "sidecar" };
   }
 
   const metadata = await parseFile(track.filePath, { skipCovers: true }).catch(() => null);
@@ -105,9 +113,9 @@ export async function trackLyrics(track: Track & { album: { name: string } | nul
       const seconds = (timestamp % 60000 / 1000).toFixed(3).padStart(6, "0");
       return [`[${minutes}:${seconds}]${text}`];
     }).join("\n");
-    return { synced, plain };
+    return { synced, plain, source: "embedded" };
   }
-  if (plain) return { synced: plain, plain };
+  if (plain) return { synced: plain, plain, source: "embedded" };
 
   if (!track.artist?.trim()) return empty;
   const duration = Math.round(track.duration ?? 0);

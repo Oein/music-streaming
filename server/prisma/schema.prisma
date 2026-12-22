@@ -70,6 +70,7 @@ model TrackLyrics {
   text       String
   synced     Boolean
   lyricsfile String?
+  source     String?
 }
 
 model CoverArt {

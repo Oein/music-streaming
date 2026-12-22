@@ -118,7 +118,8 @@ class ApiClient extends ChangeNotifier {
     return (
       synced: data['synced'] as String?,
       plain: data['plain'] as String?,
-      lyricsfile: data['lyricsfile'] as String?
+      lyricsfile: data['lyricsfile'] as String?,
+      source: LyricsSource.fromJson(data['source']),
     );
   }
 
@@ -144,7 +145,8 @@ class ApiClient extends ChangeNotifier {
     return (
       synced: data['synced'] as String?,
       plain: data['plain'] as String?,
-      lyricsfile: data['lyricsfile'] as String?
+      lyricsfile: data['lyricsfile'] as String?,
+      source: LyricsSource.fromJson(data['source']),
     );
   }
 

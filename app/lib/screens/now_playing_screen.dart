@@ -65,15 +65,18 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   int? _savingLyricsFor;
   bool _restoreBrowserMenu = false;
   List<LyricLine>? _lyrics;
+  LyricsSource? _lyricsSource;
 
   Future<void> _loadLyrics(ApiClient api, int? trackId) async {
     final request = ++_lyricsRequest;
     if (trackId == null) return;
     List<LyricLine> lines;
+    LyricsSource? source;
     var failed = false;
     try {
       final data =
           await api.lyrics(trackId).timeout(const Duration(seconds: 10));
+      source = data.source;
       lines = parseLyrics(
           synced: data.synced, plain: data.plain, lyricsfile: data.lyricsfile);
     } catch (_) {
@@ -84,6 +87,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
       return;
     setState(() {
       _lyrics = lines;
+      _lyricsSource = source;
       _lyricsFailed = failed;
     });
   }
@@ -96,6 +100,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     if (_lyricsTrackId != track.id) return;
     setState(() {
       _lyrics = null;
+      _lyricsSource = null;
       _lyricsFailed = false;
     });
     unawaited(_loadLyrics(api, track.id));
@@ -214,6 +219,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
               synced: data.synced,
               plain: data.plain,
               lyricsfile: data.lyricsfile);
+          _lyricsSource = data.source;
           _lyricsFailed = false;
           _showLyrics = true;
         });
@@ -279,6 +285,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     if (_lyricsTrackId != track?.id) {
       _lyricsTrackId = track?.id;
       _lyrics = null;
+      _lyricsSource = null;
       _lyricsFailed = false;
       unawaited(_loadLyrics(api, track?.id));
     }
@@ -333,6 +340,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                               track: track,
                               api: api,
                               lines: _lyrics!,
+                              source: _lyricsSource,
                               onCoverTap: _toggleLyrics,
                               onLyricsMenu: () => _showLyricsMenu(api, track),
                             );
@@ -546,6 +554,7 @@ class _LyricsLayout extends StatelessWidget {
     required this.track,
     required this.api,
     required this.lines,
+    required this.source,
     required this.onCoverTap,
     required this.onLyricsMenu,
   });
@@ -553,6 +562,7 @@ class _LyricsLayout extends StatelessWidget {
   final Track track;
   final ApiClient api;
   final List<LyricLine> lines;
+  final LyricsSource? source;
   final VoidCallback onCoverTap;
   final VoidCallback onLyricsMenu;
 
@@ -563,10 +573,25 @@ class _LyricsLayout extends StatelessWidget {
       final height = constraints.maxHeight;
       final wide = width >= 700 || (width >= 540 && height < 460);
       final padding = (width * 0.045).clamp(12.0, wide ? 56.0 : 28.0);
-      final lyrics = LyricsView(
-        key: ObjectKey(lines),
-        lines: lines,
-        onMenu: onLyricsMenu,
+      final lyrics = Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Expanded(
+            child: LyricsView(
+              key: ObjectKey(lines),
+              lines: lines,
+              onMenu: onLyricsMenu,
+            ),
+          ),
+          if (source != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 4, bottom: 4),
+              child: Text(
+                'Lyrics source · ${source!.label}',
+                style: const TextStyle(color: Colors.white60, fontSize: 12),
+              ),
+            ),
+        ],
       );
       final controller = _Controller(
         track: track,

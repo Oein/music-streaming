@@ -19,12 +19,41 @@ class LyricSegment {
   final int? endMs;
 }
 
-typedef LyricsData = ({String? synced, String? plain, String? lyricsfile});
+typedef LyricsData = ({
+  String? synced,
+  String? plain,
+  String? lyricsfile,
+  LyricsSource? source,
+});
+
+enum LyricsSource {
+  lrclib('LRCLIB'),
+  sidecar('Library LRC file'),
+  embedded('Embedded in audio'),
+  imported('Imported LRC file'),
+  saved('Saved lyrics');
+
+  const LyricsSource(this.label);
+  final String label;
+
+  static LyricsSource? fromJson(Object? value) {
+    for (final source in values) {
+      if (source.name == value) return source;
+    }
+    return null;
+  }
+}
 
 final _timestamp = RegExp(r'\[(\d+):([0-5]\d)(?:[.:](\d{1,3}))?\]');
 final _inlineTimestamp = RegExp(r'<(\d+):([0-5]\d)(?:[.:](\d{1,3}))?>');
 final _offset = RegExp(r'\[offset:\s*([+-]?\d+)\s*\]', caseSensitive: false);
-final _metadata = RegExp(r'^\s*\[[a-z]+:[^\]]*\]\s*$', caseSensitive: false);
+final _metadata = RegExp(
+  r'^(?:\s*\[(?:ti|ar|al|au|by|offset|re|ve|length|id|la|language|tool):[^\]]*\])+\s*$',
+  caseSensitive: false,
+);
+final _lineBreak = RegExp(r'\r\n|\n|\r');
+
+bool _isMetadata(String text) => _metadata.hasMatch(text.trim());
 
 int _milliseconds(RegExpMatch stamp) =>
     int.parse(stamp[1]!) * 60000 +
@@ -36,14 +65,16 @@ List<LyricLine> parseLyrics(
   final detailed = _parseLyricsfile(lyricsfile);
   if (detailed.any((line) => line.segments.isNotEmpty)) return detailed;
 
-  final offset = int.tryParse(_offset.firstMatch(synced ?? '')?[1] ?? '') ?? 0;
+  final hasSynced = synced?.trim().isNotEmpty ?? false;
+  final source = hasSynced ? synced! : plain ?? '';
+  final offset = int.tryParse(_offset.firstMatch(source)?[1] ?? '') ?? 0;
   final timed = <LyricLine>[];
   final untimed = <LyricLine>[];
-  for (final row in (synced ?? '').replaceFirst('\uFEFF', '').split('\n')) {
-    if (_metadata.hasMatch(row)) continue;
+  for (final row in source.replaceFirst('\uFEFF', '').split(_lineBreak)) {
     final stamps = _timestamp.allMatches(row).toList();
     final content = row.replaceAll(_timestamp, '');
     final text = content.replaceAll(_inlineTimestamp, '').trim();
+    if (_isMetadata(text)) continue;
     if (text.isNotEmpty) untimed.add(LyricLine(text));
     if (stamps.isEmpty) continue;
 
@@ -88,11 +119,12 @@ List<LyricLine> parseLyrics(
   if (timed.any((line) => line.text.isNotEmpty)) {
     return timed..sort((a, b) => a.position!.compareTo(b.position!));
   }
-  if (detailed.isNotEmpty) return detailed;
-  if (plain == null || plain.trim().isEmpty) return untimed;
+  if (detailed.any((line) => line.text.trim().isNotEmpty)) return detailed;
+  if (!hasSynced || plain == null || plain.trim().isEmpty) return untimed;
   return [
-    for (final row in plain.split('\n'))
-      if (row.trim().isNotEmpty) LyricLine(row.trim()),
+    for (final row in plain.split(_lineBreak))
+      if (row.trim().isNotEmpty && !_isMetadata(row.replaceAll(_timestamp, '')))
+        LyricLine(row.trim()),
   ];
 }
 
@@ -106,7 +138,9 @@ List<LyricLine> _parseLyricsfile(String? source) {
       if (row is! Map) continue;
       final text = row['text'];
       final start = row['start_ms'];
-      if (text is! String || start is! int || start < 0) continue;
+      if (text is! String || start is! int || start < 0 || _isMetadata(text)) {
+        continue;
+      }
       final segments = <LyricSegment>[];
       final words = row['words'];
       if (words is List) {
