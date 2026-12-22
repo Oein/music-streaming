@@ -108,7 +108,13 @@ class ApiClient extends ChangeNotifier {
     }
     if (res.statusCode != 200)
       throw Exception('GET $path -> ${res.statusCode}');
-    return jsonDecode(res.body);
+    return jsonDecode(utf8.decode(res.bodyBytes));
+  }
+
+  Future<({String? synced, String? plain})> lyrics(int trackId) async {
+    final data =
+        await _get('/api/tracks/$trackId/lyrics') as Map<String, dynamic>;
+    return (synced: data['synced'] as String?, plain: data['plain'] as String?);
   }
 
   Future<dynamic> _send(String method, String path, [Object? body]) async {

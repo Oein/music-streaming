@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import sharp from "sharp";
+import { trackLyrics } from "../library/lyrics.js";
 import { requireAuth } from "../auth/auth.js";
 import { prisma } from "../db/client.js";
 
@@ -101,6 +102,24 @@ export async function libraryRoutes(app: FastifyInstance) {
     const track = await prisma.track.findUnique({ where: { id } });
     if (!track) return reply.code(404).send({ error: "not found" });
     return track;
+  });
+
+  app.get("/api/tracks/:id/lyrics", async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    if (!Number.isSafeInteger(id) || id < 1) {
+      return reply.code(400).send({ error: "invalid track id" });
+    }
+    const track = await prisma.track.findUnique({
+      where: { id },
+      include: { album: { select: { name: true } } },
+    });
+    if (!track) return reply.code(404).send({ error: "not found" });
+    try {
+      return await trackLyrics(track);
+    } catch (error) {
+      req.log.warn({ err: error, trackId: id }, "Could not load lyrics");
+      return reply.code(502).send({ error: "lyrics unavailable" });
+    }
   });
 
   // Cover art as WebP (smaller than the stored JPEG/PNG). An optional ?size=

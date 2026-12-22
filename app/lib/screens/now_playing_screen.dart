@@ -7,6 +7,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:provider/provider.dart';
 import '../api/api_client.dart';
 import '../models/models.dart';
+import '../models/lyrics.dart';
 import '../player/player_service.dart';
 import '../remote/remote_service.dart';
 import '../remote/device_picker.dart';
@@ -14,6 +15,7 @@ import '../favorites/favorites_service.dart';
 import '../settings/settings_service.dart';
 import '../widgets/blurred_background.dart';
 import '../widgets/marquee_text.dart';
+import '../widgets/lyrics_view.dart';
 import 'queue_screen.dart';
 import 'track_actions.dart' show addToPlaylistFlow;
 
@@ -51,6 +53,31 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   // header fades away (landscape only) and the mouse cursor is hidden.
   bool _uiActive = true;
   Timer? _idleTimer;
+  int? _lyricsTrackId;
+  int _lyricsRequest = 0;
+  bool _showLyrics = true;
+  bool _lyricsFailed = false;
+  List<LyricLine>? _lyrics;
+
+  Future<void> _loadLyrics(ApiClient api, int? trackId) async {
+    final request = ++_lyricsRequest;
+    if (trackId == null) return;
+    List<LyricLine> lines;
+    var failed = false;
+    try {
+      final data =
+          await api.lyrics(trackId).timeout(const Duration(seconds: 10));
+      lines = parseLyrics(synced: data.synced, plain: data.plain);
+    } catch (_) {
+      lines = [];
+      failed = true;
+    }
+    if (!mounted || request != _lyricsRequest) return;
+    setState(() {
+      _lyrics = lines;
+      _lyricsFailed = failed;
+    });
+  }
 
   @override
   void initState() {
@@ -90,6 +117,14 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     final track = player.currentTrack;
     final api = context.read<ApiClient>();
 
+    if (_lyricsTrackId != track?.id) {
+      _lyricsTrackId = track?.id;
+      _lyrics = null;
+      _lyricsFailed = false;
+      unawaited(_loadLyrics(api, track?.id));
+    }
+    final lyricsVisible = _showLyrics && (_lyrics?.isNotEmpty ?? false);
+
     final size = MediaQuery.of(context).size;
     // System insets (landscape notch / cutout, home indicator, status bar).
     // The background is full-bleed; every overlay positioned in the Stack
@@ -98,7 +133,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     final isLandscape = size.width / size.height > 1.25;
     // The header only auto-hides in the landscape fullscreen layout; elsewhere
     // it stays put. The cursor hides on inactivity regardless.
-    final headerVisible = !isLandscape || _uiActive;
+    final headerVisible = lyricsVisible || !isLandscape || _uiActive;
 
     return MouseRegion(
       // Defer to child widgets' cursors while active; hide entirely when idle.
@@ -130,6 +165,13 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                             style: TextStyle(color: Colors.white70)))
                     : LayoutBuilder(
                         builder: (context, c) {
+                          if (lyricsVisible) {
+                            return _LyricsLayout(
+                              track: track,
+                              api: api,
+                              lines: _lyrics!,
+                            );
+                          }
                           final ratio = c.maxWidth / c.maxHeight;
                           // Wide → landscape (reference), tall → portrait,
                           // in-between → square.
@@ -147,7 +189,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
               // Vertical volume slider, pinned to the left edge — landscape
               // only. In square/portrait the volume moves to a horizontal
               // slider at the bottom of the details column.
-              if (track != null && isLandscape)
+              if (track != null && isLandscape && !lyricsVisible)
                 // Offset by the safe insets so the slider stays clear of a
                 // left-side notch and sits in the same safe band (and the
                 // same _volumeGutter) as the SafeArea'd main content.
@@ -193,6 +235,38 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                             const Spacer(),
                             if (track != null)
                               IconButton(
+                                tooltip: _lyricsFailed
+                                    ? 'Retry lyrics'
+                                    : _lyrics == null
+                                        ? 'Loading lyrics'
+                                        : _lyrics!.isEmpty
+                                            ? 'No lyrics available'
+                                            : lyricsVisible
+                                                ? 'Hide lyrics'
+                                                : 'Show lyrics',
+                                icon: Icon(
+                                  lyricsVisible
+                                      ? Icons.lyrics
+                                      : Icons.lyrics_outlined,
+                                  color: lyricsVisible
+                                      ? Colors.white
+                                      : Colors.white70,
+                                ),
+                                onPressed: _lyricsFailed
+                                    ? () {
+                                        setState(() {
+                                          _lyricsFailed = false;
+                                          _lyrics = null;
+                                        });
+                                        unawaited(_loadLyrics(api, track.id));
+                                      }
+                                    : (_lyrics?.isNotEmpty ?? false)
+                                        ? () => setState(
+                                            () => _showLyrics = !_showLyrics)
+                                        : null,
+                              ),
+                            if (track != null)
+                              IconButton(
                                 icon: const Icon(Icons.playlist_add,
                                     color: Colors.white70),
                                 onPressed: () =>
@@ -220,16 +294,97 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
               ),
 
               // Up Next preview (reference's next-music layer).
-              Positioned(
-                top: safe.top + 56,
-                right: safe.right + 16,
-                child: _UpNextPreview(api: api),
-              ),
+              if (!lyricsVisible)
+                Positioned(
+                  top: safe.top + 56,
+                  right: safe.right + 16,
+                  child: _UpNextPreview(api: api),
+                ),
             ],
           ),
         ),
       ),
     );
+  }
+}
+
+class _LyricsLayout extends StatelessWidget {
+  const _LyricsLayout(
+      {required this.track, required this.api, required this.lines});
+
+  final Track track;
+  final ApiClient api;
+  final List<LyricLine> lines;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, constraints) {
+      final width = constraints.maxWidth;
+      final height = constraints.maxHeight;
+      final wide = width >= 700 || (width >= 540 && height < 460);
+      final padding = (width * 0.045).clamp(12.0, wide ? 56.0 : 28.0);
+      final lyrics = LyricsView(key: ValueKey(track.id), lines: lines);
+      final controller = _Controller(
+        track: track,
+        centered: true,
+        scale: wide
+            ? ((width - padding * 2) * 0.42 / 365).clamp(0.55, 1.0)
+            : ((width - padding * 2) / 365).clamp(0.48, 1.0),
+      );
+      return Padding(
+        padding: EdgeInsets.fromLTRB(padding, 48, padding, 10),
+        child: Flex(
+          direction: wide ? Axis.horizontal : Axis.vertical,
+          children: [
+            if (wide) ...[
+              Expanded(
+                flex: 4,
+                child: LayoutBuilder(builder: (context, pane) {
+                  final scale = (pane.maxHeight / 420).clamp(0.4, 1.0);
+                  final cover =
+                      math.min(pane.maxWidth * 0.82, pane.maxHeight * 0.51);
+                  return Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      _CoverArt(track: track, api: api, size: cover),
+                      SizedBox(height: 16 * scale),
+                      _TrackInfo(
+                          track: track,
+                          mode: _NpMode.square,
+                          centered: true,
+                          scale: scale),
+                      SizedBox(height: 10 * scale),
+                      controller,
+                    ],
+                  );
+                }),
+              ),
+              SizedBox(width: padding),
+              Expanded(flex: 6, child: lyrics),
+            ] else ...[
+              Expanded(child: lyrics),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  _CoverArt(track: track, api: api, size: 48),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: _TrackInfo(
+                      track: track,
+                      mode: _NpMode.portrait,
+                      centered: false,
+                      scale: 0.50,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              controller,
+            ],
+          ],
+        ),
+      );
+    });
   }
 }
 
@@ -597,22 +752,26 @@ class _Controller extends StatelessWidget {
             children: [
               // Left: shuffle + repeat (with the reference's active dot).
               Expanded(
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.start,
-                  children: [
-                    _ToggleIcon(
-                      icon: Icons.shuffle_rounded,
-                      active: player.shuffleEnabled,
-                      size: 24 * scale,
-                      onTap: player.toggleShuffle,
-                    ),
-                    _ToggleIcon(
-                      icon: repeatIcon,
-                      active: repeatActive,
-                      size: 24 * scale,
-                      onTap: player.cycleLoop,
-                    ),
-                  ],
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _ToggleIcon(
+                        icon: Icons.shuffle_rounded,
+                        active: player.shuffleEnabled,
+                        size: 24 * scale,
+                        onTap: player.toggleShuffle,
+                      ),
+                      _ToggleIcon(
+                        icon: repeatIcon,
+                        active: repeatActive,
+                        size: 24 * scale,
+                        onTap: player.cycleLoop,
+                      ),
+                    ],
+                  ),
                 ),
               ),
               // Center: transport.
