@@ -21,6 +21,7 @@ import '../widgets/blurred_background.dart';
 import '../widgets/marquee_text.dart';
 import '../widgets/lyrics_view.dart';
 import 'lyrics_search_dialog.dart';
+import 'lyrics_timing_sheet.dart';
 import 'queue_screen.dart';
 import 'track_actions.dart' show addToPlaylistFlow;
 
@@ -66,6 +67,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   bool _restoreBrowserMenu = false;
   List<LyricLine>? _lyrics;
   LyricsSource? _lyricsSource;
+  ({int trackId, int offsetMs})? _lyricsTimingPreview;
 
   Future<void> _loadLyrics(ApiClient api, int? trackId) async {
     final request = ++_lyricsRequest;
@@ -93,6 +95,9 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   }
 
   bool get _hasLyrics => _lyrics?.isNotEmpty ?? false;
+  bool get _hasTimedLyrics =>
+      _lyrics?.any((line) => line.text.isNotEmpty && line.position != null) ??
+      false;
 
   void _toggleLyrics() => setState(() => _showLyrics = !_showLyrics);
 
@@ -104,6 +109,29 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
       _lyricsFailed = false;
     });
     unawaited(_loadLyrics(api, track.id));
+  }
+
+  Future<void> _adjustLyricsTiming(ApiClient api, Track track) async {
+    if (_lyricsTrackId != track.id || !_hasTimedLyrics) return;
+
+    final settings = context.read<SettingsService>();
+    final server = api.baseUrl;
+    final initial = settings.lyricsOffsetMs(server, track.id);
+    setState(() => _showLyrics = true);
+    final offsetMs = await showLyricsTimingSheet(
+      context,
+      initialOffsetMs: initial,
+      onPreview: (value) {
+        if (mounted && _lyricsTrackId == track.id) {
+          setState(() =>
+              _lyricsTimingPreview = (trackId: track.id, offsetMs: value));
+        }
+      },
+    );
+    if (offsetMs != null && offsetMs != initial) {
+      await settings.setLyricsOffsetMs(server, track.id, offsetMs);
+    }
+    if (mounted) setState(() => _lyricsTimingPreview = null);
   }
 
   Future<void> _showLyricsMenu(ApiClient api, Track track) async {
@@ -129,6 +157,15 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
             onTap: () {
               Navigator.pop(sheetContext);
               _toggleLyrics();
+            },
+          ),
+        if (_hasTimedLyrics)
+          ListTile(
+            leading: const Icon(Icons.timer_outlined),
+            title: const Text('Lyrics timing'),
+            onTap: () {
+              Navigator.pop(sheetContext);
+              unawaited(_adjustLyricsTiming(api, track));
             },
           ),
         ListTile(
@@ -289,6 +326,14 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
       _lyricsFailed = false;
       unawaited(_loadLyrics(api, track?.id));
     }
+    final savedOffsetMs = context.select<SettingsService, int>(
+      (settings) =>
+          track == null ? 0 : settings.lyricsOffsetMs(api.baseUrl, track.id),
+    );
+    final preview = _lyricsTimingPreview;
+    final offsetMs = preview != null && preview.trackId == track?.id
+        ? preview.offsetMs
+        : savedOffsetMs;
     final lyricsVisible = _showLyrics && _hasLyrics;
     final waiting = !_lyricsFailed && _lyrics == null;
     final saving = _savingLyricsFor == track?.id && track != null;
@@ -298,7 +343,16 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     // The background is full-bleed; every overlay positioned in the Stack
     // below must offset by these so nothing lands under the notch.
     final safe = MediaQuery.paddingOf(context);
-    final isLandscape = size.width / size.height > 1.25;
+    final usableWidth = size.width - safe.horizontal;
+    final isLandscape = usableWidth > (size.height - safe.vertical) * 1.25;
+    final isDesktop = switch (Theme.of(context).platform) {
+      TargetPlatform.linux ||
+      TargetPlatform.macOS ||
+      TargetPlatform.windows =>
+        true,
+      _ => false,
+    };
+    final splitLyrics = lyricsVisible && isDesktop && usableWidth >= 900;
     // The header only auto-hides in the landscape fullscreen layout; elsewhere
     // it stays put. The cursor hides on inactivity regardless.
     final headerVisible = lyricsVisible || !isLandscape || _uiActive;
@@ -341,6 +395,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                               api: api,
                               lines: _lyrics!,
                               source: _lyricsSource,
+                              offsetMs: offsetMs,
+                              split: splitLyrics,
                               onCoverTap: _toggleLyrics,
                               onLyricsMenu: () => _showLyricsMenu(api, track),
                             );
@@ -374,10 +430,10 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                       ),
               ),
 
-              // Vertical volume slider, pinned to the left edge — landscape
-              // only. In square/portrait the volume moves to a horizontal
-              // slider at the bottom of the details column.
-              if (track != null && isLandscape && !lyricsVisible)
+              // Pin volume next to the horizontal player, including when it
+              // occupies the left half of the desktop lyrics layout.
+              if (track != null &&
+                  (splitLyrics || isLandscape && !lyricsVisible))
                 // Offset by the safe insets so the slider stays clear of a
                 // left-side notch and sits in the same safe band (and the
                 // same _volumeGutter) as the SafeArea'd main content.
@@ -555,6 +611,8 @@ class _LyricsLayout extends StatelessWidget {
     required this.api,
     required this.lines,
     required this.source,
+    required this.offsetMs,
+    required this.split,
     required this.onCoverTap,
     required this.onLyricsMenu,
   });
@@ -563,6 +621,8 @@ class _LyricsLayout extends StatelessWidget {
   final ApiClient api;
   final List<LyricLine> lines;
   final LyricsSource? source;
+  final int offsetMs;
+  final bool split;
   final VoidCallback onCoverTap;
   final VoidCallback onLyricsMenu;
 
@@ -571,37 +631,40 @@ class _LyricsLayout extends StatelessWidget {
     return LayoutBuilder(builder: (context, constraints) {
       final width = constraints.maxWidth;
       final height = constraints.maxHeight;
-      final wide = width >= 700 || (width >= 540 && height < 460);
-      final padding = (width * 0.045).clamp(12.0, wide ? 56.0 : 28.0);
-      final lyrics = Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Expanded(
-            child: LyricsView(
-              key: ObjectKey(lines),
-              lines: lines,
-              onMenu: onLyricsMenu,
-            ),
-          ),
-          if (source != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 4, bottom: 4),
-              child: Text(
-                'Lyrics source · ${source!.label}',
-                style: const TextStyle(color: Colors.white60, fontSize: 12),
+      final lyrics = LyricsView(
+        key: ObjectKey(lines),
+        lines: lines,
+        source: source,
+        offsetMs: offsetMs,
+        onMenu: onLyricsMenu,
+      );
+      if (split) {
+        final inset = (width * 0.025).clamp(16.0, 40.0);
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: _HorizontalLayout(
+                track: track,
+                api: api,
+                onCoverTap: onCoverTap,
+                withLyrics: true,
               ),
             ),
-        ],
-      );
-      final controller = _Controller(
-        track: track,
-        centered: true,
-        scale: wide
-            ? ((width - padding * 2) * 0.42 / 365).clamp(0.55, 1.0)
-            : ((width - padding * 2) / 365).clamp(0.48, 1.0),
-      );
+            Expanded(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(inset, 48, inset, 16),
+                child: lyrics,
+              ),
+            ),
+          ],
+        );
+      }
+
+      final wide = width >= 700 || (width >= 480 && width > height * 1.25);
+      final padding = (width * 0.045).clamp(12.0, wide ? 56.0 : 28.0);
       return Padding(
-        padding: EdgeInsets.fromLTRB(padding, 48, padding, 10),
+        padding: EdgeInsets.fromLTRB(padding, 48, padding, wide ? 16 : 10),
         child: Flex(
           direction: wide ? Axis.horizontal : Axis.vertical,
           children: [
@@ -615,12 +678,18 @@ class _LyricsLayout extends StatelessWidget {
                   return Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      _CoverArt(
-                          track: track,
-                          api: api,
-                          size: cover,
-                          onTap: onCoverTap,
-                          tapLabel: "Enlarge album cover"),
+                      // Leave room for the title and both rows of playback controls.
+                      Flexible(
+                        child: LayoutBuilder(builder: (context, art) {
+                          return _CoverArt(
+                            track: track,
+                            api: api,
+                            size: math.min(cover, art.maxHeight),
+                            onTap: onCoverTap,
+                            tapLabel: 'Enlarge album cover',
+                          );
+                        }),
+                      ),
                       SizedBox(height: 16 * scale),
                       _TrackInfo(
                           track: track,
@@ -628,7 +697,13 @@ class _LyricsLayout extends StatelessWidget {
                           centered: true,
                           scale: scale),
                       SizedBox(height: 10 * scale),
-                      controller,
+                      _Controller(
+                        track: track,
+                        centered: true,
+                        scale: math
+                            .min(pane.maxWidth / 365, pane.maxHeight / 320)
+                            .clamp(0.48, 1.0),
+                      ),
                     ],
                   );
                 }),
@@ -658,7 +733,11 @@ class _LyricsLayout extends StatelessWidget {
                 ],
               ),
               const SizedBox(height: 8),
-              controller,
+              _Controller(
+                track: track,
+                centered: true,
+                scale: ((width - padding * 2) / 365).clamp(0.48, 1.0),
+              ),
             ],
           ],
         ),
@@ -684,8 +763,13 @@ class _HorizontalLayout extends StatelessWidget {
   final Track track;
   final ApiClient api;
   final VoidCallback? onCoverTap;
-  const _HorizontalLayout(
-      {required this.track, required this.api, this.onCoverTap});
+  final bool withLyrics;
+  const _HorizontalLayout({
+    required this.track,
+    required this.api,
+    this.onCoverTap,
+    this.withLyrics = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -698,11 +782,17 @@ class _HorizontalLayout extends StatelessWidget {
         // reference's ~340px so it doesn't dominate large displays.
         final coverSize =
             math.min(c.maxHeight * 0.5, w * 0.34).clamp(96.0, 340.0).toDouble();
+        final gap = 44 * scale;
+        final rightPadding = 48 * scale;
+        final detailsScale = withLyrics
+            ? _scaleFrom(
+                w - coverSize - gap - rightPadding, c.maxHeight, 420, 480)
+            : scale;
         return Padding(
           // Symmetric vertical padding so the content stays truly centered
           // whether or not the (overlaid, auto-hiding) header is showing.
           padding: EdgeInsets.only(
-              left: _volumeGutter, right: 48 * scale, top: 16, bottom: 16),
+              left: _volumeGutter, right: rightPadding, top: 16, bottom: 16),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.start,
             crossAxisAlignment: CrossAxisAlignment.center,
@@ -712,15 +802,15 @@ class _HorizontalLayout extends StatelessWidget {
                   api: api,
                   size: coverSize,
                   onTap: onCoverTap,
-                  tapLabel: 'Show lyrics'),
-              SizedBox(width: 44 * scale),
+                  tapLabel: withLyrics ? 'Enlarge album cover' : 'Show lyrics'),
+              SizedBox(width: gap),
               // Fill the entire remaining width — the title stretches across it.
               Expanded(
                 child: _Details(
                     track: track,
                     mode: _NpMode.landscape,
                     centered: false,
-                    scale: scale),
+                    scale: detailsScale),
               ),
             ],
           ),

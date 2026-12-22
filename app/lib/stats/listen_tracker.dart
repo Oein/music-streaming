@@ -176,9 +176,10 @@ class ListenTracker {
     } catch (_) {}
   }
 
+  // A 32-bit shift by 32 yields zero when compiled to JavaScript.
   String _newId() =>
       '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}-'
-      '${_rand.nextInt(1 << 32).toRadixString(36)}';
+      '${_rand.nextInt(0x100000000).toRadixString(36)}';
 
   static String _day(DateTime t) {
     final l = t.toLocal();

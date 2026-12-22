@@ -30,6 +30,26 @@ class SettingsService extends ChangeNotifier {
   // Trades audio quality for smaller/smoother (cached, seekable) streams.
   bool forceAac = false;
 
+  final Map<String, int> _lyricsOffsets = {};
+
+  String _lyricsOffsetKey(String? server, int trackId) =>
+      jsonEncode([server, trackId]);
+
+  int lyricsOffsetMs(String? server, int trackId) =>
+      _lyricsOffsets[_lyricsOffsetKey(server, trackId)] ?? 0;
+
+  Future<void> setLyricsOffsetMs(
+      String? server, int trackId, int offsetMs) async {
+    final key = _lyricsOffsetKey(server, trackId);
+    if (offsetMs == 0) {
+      _lyricsOffsets.remove(key);
+    } else {
+      _lyricsOffsets[key] = offsetMs;
+    }
+    await _save();
+    notifyListeners();
+  }
+
   Future<void> load() async {
     try {
       String? raw;
@@ -51,6 +71,14 @@ class SettingsService extends ChangeNotifier {
         albumSort = (j['albumSort'] as String?) ?? albumSort;
         volume = (j['volume'] as num?)?.toDouble().clamp(0.0, 1.0) ?? volume;
         forceAac = (j['forceAac'] as bool?) ?? forceAac;
+        final offsets = j['lyricsOffsets'];
+        if (offsets is Map<String, dynamic>) {
+          for (final entry in offsets.entries) {
+            if (entry.value case final int offset) {
+              _lyricsOffsets[entry.key] = offset;
+            }
+          }
+        }
       }
     } catch (_) {
       /* keep defaults */
@@ -70,6 +98,7 @@ class SettingsService extends ChangeNotifier {
           'albumSort': albumSort,
           'volume': volume,
           'forceAac': forceAac,
+          'lyricsOffsets': _lyricsOffsets,
         }),
       );
     } catch (_) {

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../lib/api/api_client.dart';
 import '../lib/favorites/favorites_service.dart';
@@ -12,6 +13,7 @@ import '../lib/player/player_service.dart';
 import '../lib/remote/remote_service.dart';
 import '../lib/screens/now_playing_screen.dart';
 import '../lib/settings/settings_service.dart';
+import '../lib/widgets/lyrics_view.dart';
 
 class _Api extends ApiClient {
   _Api(this.lrc);
@@ -53,8 +55,8 @@ class _Api extends ApiClient {
 
 class _Player extends ChangeNotifier implements PlayerService {
   @override
-  final Track currentTrack =
-      Track(id: 1, title: 'Track', format: 'wav', duration: 55);
+  final Track currentTrack = Track(
+      id: 1, title: 'Track', artist: 'Artist', format: 'wav', duration: 55);
   @override
   Duration get position => const Duration(seconds: 1);
   @override
@@ -89,11 +91,18 @@ class _Player extends ChangeNotifier implements PlayerService {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
-Future<void> _mount(WidgetTester tester, {String? lrc}) async {
-  tester.view.physicalSize = const Size(390, 820);
+Future<void> _mount(WidgetTester tester,
+    {String? lrc,
+    SettingsService? settings,
+    TargetPlatform? platform,
+    Size size = const Size(390, 820),
+    FakeViewPadding padding = const FakeViewPadding()}) async {
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 1;
+  tester.view.padding = padding;
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
+  addTearDown(tester.view.resetPadding);
   final api = _Api(lrc);
   await tester.pumpWidget(MultiProvider(
     providers: [
@@ -101,13 +110,100 @@ Future<void> _mount(WidgetTester tester, {String? lrc}) async {
       ChangeNotifierProvider<PlayerService>(create: (_) => _Player()),
       ChangeNotifierProvider(create: (_) => RemoteService(api)),
       ChangeNotifierProvider(create: (_) => FavoritesService(api)),
-      ChangeNotifierProvider(create: (_) => SettingsService()),
+      ChangeNotifierProvider(create: (_) => settings ?? SettingsService()),
     ],
-    child: const MaterialApp(home: NowPlayingScreen()),
+    child: MaterialApp(
+      theme: ThemeData(platform: platform),
+      home: const NowPlayingScreen(),
+    ),
   ));
 }
 
 void main() {
+  for (final (size, padding) in [
+    (const Size(851, 393), const FakeViewPadding(left: 40)),
+    (const Size(568, 280), const FakeViewPadding(right: 36, bottom: 20)),
+  ]) {
+    testWidgets('landscape playback controls fit at $size', (tester) async {
+      await _mount(tester,
+          lrc: '[00:00.00]A lyric', size: size, padding: padding);
+      await tester.pumpAndSettle();
+      final cover = find.byTooltip('Enlarge album cover');
+      final lyricPane = find.byType(LyricsView);
+      expect(tester.getRect(cover).right,
+          lessThan(tester.getRect(lyricPane).left));
+
+      void expectControlsInSafeArea() {
+        final elapsed = tester.getRect(find.text('0:01'));
+        final duration = tester.getRect(find.text('0:55'));
+        expect(elapsed.left, greaterThanOrEqualTo(padding.left));
+        expect(duration.right, lessThanOrEqualTo(size.width - padding.right));
+        expect(duration.bottom, lessThan(size.height - padding.bottom - 12));
+        expect(find.byIcon(Icons.play_arrow_rounded).hitTestable(),
+            findsOneWidget);
+        expect(tester.takeException(), isNull);
+      }
+
+      expectControlsInSafeArea();
+      await tester.tap(cover);
+      await tester.pumpAndSettle();
+      expectControlsInSafeArea();
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
+
+  testWidgets(
+      'desktop puts the horizontal player and lyrics in separate halves',
+      (tester) async {
+    await _mount(tester,
+        lrc: '[00:00.00]A lyric',
+        size: const Size(1440, 900),
+        platform: TargetPlatform.linux);
+    await tester.pumpAndSettle();
+    final cover = find.byTooltip('Enlarge album cover');
+    final lyrics = find.byType(LyricsView);
+    final elapsed = find.text('0:01');
+    final duration = find.text('0:55');
+    final volume = find.byIcon(Icons.volume_up_rounded);
+
+    void expectSplit(double midpoint) {
+      final art = tester.getRect(cover);
+      expect(tester.getRect(elapsed).left, greaterThan(art.right));
+      expect(tester.getRect(duration).right, lessThan(midpoint));
+      expect(tester.getRect(lyrics).left, greaterThan(midpoint));
+      expect(tester.getRect(volume).right, lessThan(art.left));
+      expect(tester.takeException(), isNull);
+    }
+
+    expectSplit(720);
+    tester.view.physicalSize = const Size(960, 480);
+    await tester.pumpAndSettle();
+    expectSplit(480);
+
+    final splitCoverWidth = tester.getSize(cover).width;
+    await tester.tap(cover);
+    await tester.pumpAndSettle();
+    final fullCover = find.descendant(
+      of: find.byType(Hero),
+      matching: find.byTooltip('Show lyrics'),
+    );
+    expect(lyrics, findsNothing);
+    expect(tester.getSize(fullCover).width, greaterThan(splitCoverWidth));
+    expect(volume, findsOneWidget);
+
+    await tester.tap(fullCover);
+    await tester.pumpAndSettle();
+    expectSplit(480);
+
+    tester.view.physicalSize = const Size(820, 480);
+    await tester.pumpAndSettle();
+    expect(
+        tester.getRect(elapsed).top, greaterThan(tester.getRect(cover).bottom));
+    expect(lyrics, findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('cover switches between lyrics and album with a transition',
       (tester) async {
     await _mount(tester, lrc: '[00:00.00]A lyric');
@@ -122,6 +218,42 @@ void main() {
     await tester.tap(find.byTooltip('Show lyrics').last);
     await tester.pumpAndSettle();
     expect(find.text('A lyric'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('lyrics timing previews changes and saves only on confirmation',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final settings = SettingsService();
+    await _mount(tester, lrc: '[00:00.00]A lyric', settings: settings);
+    await tester.pumpAndSettle();
+
+    Future<void> openTiming() async {
+      await tester.longPress(find.byTooltip('Hide lyrics'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Lyrics timing'));
+      await tester.pumpAndSettle();
+    }
+
+    int viewOffset() =>
+        tester.widget<LyricsView>(find.byType(LyricsView)).offsetMs;
+    await openTiming();
+    await tester.tap(find.byTooltip('Later by 100 ms'));
+    await tester.pumpAndSettle();
+    expect(viewOffset(), 100);
+    expect(settings.lyricsOffsetMs(null, 1), 0);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(viewOffset(), 0);
+
+    await openTiming();
+    await tester.enterText(find.byType(TextField), '-350');
+    await tester.pumpAndSettle();
+    expect(viewOffset(), -350);
+    await tester.tap(find.text('Save'));
+    await tester.pumpAndSettle();
+    expect(viewOffset(), -350);
+    expect(settings.lyricsOffsetMs(null, 1), -350);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

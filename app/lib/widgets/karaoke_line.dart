@@ -14,11 +14,13 @@ class KaraokeLine extends StatefulWidget {
     required this.line,
     required this.nextLineMs,
     required this.scale,
+    required this.offsetMs,
   });
 
   final LyricLine line;
   final int? nextLineMs;
   final double scale;
+  final int offsetMs;
 
   @override
   State<KaraokeLine> createState() => _KaraokeLineState();
@@ -64,6 +66,7 @@ class _KaraokeLineState extends State<KaraokeLine>
     final signature = (
       line: widget.line,
       endMs: endMs,
+      offsetMs: widget.offsetMs,
       lift: lift,
       style: style,
       textScaler: textScaler,
@@ -96,6 +99,7 @@ class _KaraokeLineState extends State<KaraokeLine>
 typedef _PaintInputs = ({
   LyricLine line,
   int? endMs,
+  int offsetMs,
   double lift,
   TextStyle style,
   TextScaler textScaler,
@@ -158,7 +162,8 @@ class _KaraokePainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     _layout(size);
-    final position = signature.player.precisePosition.inMilliseconds;
+    final position =
+        signature.player.precisePosition.inMilliseconds - signature.offsetMs;
     final lift = signature.lift;
     final pending = Path();
     final sung = Path();

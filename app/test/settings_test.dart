@@ -16,4 +16,19 @@ void main() {
     expect(b.forceAac, isTrue);
     expect(b.volume, 0.4);
   });
+
+  test('lyrics offsets persist separately by server and track', () async {
+    SharedPreferences.setMockInitialValues({});
+    final settings = SettingsService();
+    await settings.setLyricsOffsetMs('https://one.example', 4, 350);
+    await settings.setLyricsOffsetMs('https://two.example', 4, -200);
+    await settings.setLyricsOffsetMs('https://one.example', 5, 100);
+    await settings.setLyricsOffsetMs('https://one.example', 5, 0);
+
+    final reloaded = SettingsService();
+    await reloaded.load();
+    expect(reloaded.lyricsOffsetMs('https://one.example', 4), 350);
+    expect(reloaded.lyricsOffsetMs('https://two.example', 4), -200);
+    expect(reloaded.lyricsOffsetMs('https://one.example', 5), 0);
+  });
 }

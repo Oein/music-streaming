@@ -18,10 +18,14 @@ class LyricsView extends StatefulWidget {
   const LyricsView({
     super.key,
     required this.lines,
+    this.source,
+    this.offsetMs = 0,
     this.onMenu,
   });
 
   final List<LyricLine> lines;
+  final LyricsSource? source;
+  final int offsetMs;
   final VoidCallback? onMenu;
 
   @override
@@ -63,6 +67,18 @@ class _LyricsViewState extends State<LyricsView>
   }
 
   @override
+  void didUpdateWidget(covariant LyricsView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.offsetMs != widget.offsetMs) {
+      _following = true;
+      _previousCue = null;
+      _previousSize = null;
+    }
+  }
+
+  int _gapStart(int index) => index == 0 ? -widget.offsetMs : _gapStarts[index];
+
+  @override
   void dispose() {
     _gap.dispose();
     _scroll.dispose();
@@ -70,17 +86,17 @@ class _LyricsViewState extends State<LyricsView>
   }
 
   ({int index, int? gap}) _cue(Duration position) {
-    final at = position.inMilliseconds;
+    final at = position.inMilliseconds - widget.offsetMs;
     final base = TossPanelLyricsMotion.activeLineIndex(_startTimes, at);
     final beforeFirstLine = at < _startTimes[base];
     final candidate = beforeFirstLine ? base : base + 1;
     if (candidate < _startTimes.length &&
         TossPanelLyricsMotion.interludeProgress(
-                _gapStarts[candidate], _startTimes[candidate], at) !=
+                _gapStart(candidate), _startTimes[candidate], at) !=
             null) {
       return (index: candidate, gap: candidate);
     }
-    return (index: base, gap: null);
+    return (index: beforeFirstLine ? -1 : base, gap: null);
   }
 
   void _moveToCue(
@@ -90,7 +106,8 @@ class _LyricsViewState extends State<LyricsView>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_following || !_scroll.hasClients || _previousCue != cue)
         return;
-      final object = _rows[cue.index].currentContext?.findRenderObject();
+      final anchorIndex = cue.index < 0 ? 0 : cue.index;
+      final object = _rows[anchorIndex].currentContext?.findRenderObject();
       if (object == null) return;
       final viewport = RenderAbstractViewport.of(object);
       final top = viewport.getOffsetToReveal(object, 0).offset;
@@ -174,6 +191,18 @@ class _LyricsViewState extends State<LyricsView>
       // Toss Panel scales spacing and blur with its canvas, independently
       // of the lyric font size.
       final scale = (size.width / 720).clamp(0.32, 0.85);
+      Widget moveRow(int index, Widget child) => _LyricMotion(
+            key: ValueKey(_snap),
+            scroll: _scroll,
+            offset: _target,
+            enabled: synced && _following && !reduceMotion,
+            delay: TossPanelLyricsMotion.staggerMs(
+              index < _lines.length ? index : _lines.length - 1,
+              cue.index,
+            ),
+            child: _withInterlude(index, scale, child),
+          );
+
       return GestureDetector(
         onSecondaryTap: widget.onMenu,
         onLongPress: widget.onMenu,
@@ -233,24 +262,29 @@ class _LyricsViewState extends State<LyricsView>
                               padding: EdgeInsets.only(
                                   bottom:
                                       TossPanelLyricsMotion.lineGap * scale),
-                              child: _LyricMotion(
-                                key: ValueKey(_snap),
-                                scroll: _scroll,
-                                offset: _target,
-                                enabled: synced && _following && !reduceMotion,
-                                delay: TossPanelLyricsMotion.staggerMs(
-                                    i, cue.index),
-                                child: _withInterlude(
-                                    i,
-                                    scale,
-                                    _buildLine(
-                                      i,
-                                      cue,
-                                      fontSize,
-                                      scale,
-                                      synced,
-                                      reduceMotion,
-                                    )),
+                              child: moveRow(
+                                i,
+                                _buildLine(
+                                  i,
+                                  cue,
+                                  fontSize,
+                                  scale,
+                                  synced,
+                                  reduceMotion,
+                                ),
+                              ),
+                            ),
+                          if (widget.source case final LyricsSource source)
+                            moveRow(
+                              _lines.length,
+                              Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 4),
+                                child: Text(
+                                  'Lyrics source · ${source.label}',
+                                  style: const TextStyle(
+                                      color: Colors.white60, fontSize: 12),
+                                ),
                               ),
                             ),
                         ],
@@ -283,9 +317,10 @@ class _LyricsViewState extends State<LyricsView>
     // lyric's anchor and shifts the lyrics below it as it grows.
     final dots = index == gapIndex
         ? _InterludeDots(
-            start: _gapStarts[gapIndex],
+            start: _gapStart(gapIndex),
             end: _lines[gapIndex].position!.inMilliseconds,
             scale: scale,
+            offsetMs: widget.offsetMs,
             openness: _gap,
           )
         : null;
@@ -344,9 +379,14 @@ class _LyricsViewState extends State<LyricsView>
       onTap: position == null
           ? null
           : () {
-              context
-                  .read<PlayerService>()
-                  .seek(position.isNegative ? Duration.zero : position);
+              final player = context.read<PlayerService>();
+              final target = position + Duration(milliseconds: widget.offsetMs);
+              final duration = player.duration;
+              player.seek(target.isNegative
+                  ? Duration.zero
+                  : duration != null && target > duration
+                      ? duration
+                      : target);
               if (!_following) _resume();
             },
       child: TweenAnimationBuilder<double>(
@@ -370,6 +410,7 @@ class _LyricsViewState extends State<LyricsView>
                   nextLineMs:
                       index + 1 < _lines.length ? _startTimes[index + 1] : null,
                   scale: scale,
+                  offsetMs: widget.offsetMs,
                 )
               : Text(_lines[index].text),
         ),
@@ -388,19 +429,24 @@ class _InterludeDots extends StatelessWidget {
     required this.start,
     required this.end,
     required this.scale,
+    required this.offsetMs,
     required this.openness,
   });
 
   final int start;
   final int end;
   final double scale;
+  final int offsetMs;
   final Animation<double> openness;
 
   @override
   Widget build(BuildContext context) {
-    final progress = context.select<PlayerService, double>((player) =>
-        ((player.position.inMilliseconds - start) / (end - start))
-            .clamp(0.0, 1.0));
+    final progress = context.select<PlayerService, double>((player) {
+      final span = end - start;
+      if (span <= 0) return 1;
+      return ((player.position.inMilliseconds - offsetMs - start) / span)
+          .clamp(0.0, 1.0);
+    });
     return AnimatedBuilder(
       animation: openness,
       builder: (context, _) {

@@ -128,6 +128,68 @@ lines:
     expect(find.text('Standard line'), findsOneWidget);
   });
 
+  testWidgets('offset shifts line cues and seeks alongside the file offset',
+      (tester) async {
+    final player = _Player();
+    addTearDown(player.dispose);
+    await player.seek(const Duration(seconds: 2));
+    final lines = parseLyrics(synced: '''
+[offset:+200]
+[00:02.00]<00:02.00>One <00:02.60>line<00:03.00>
+[00:04.00]Second
+''');
+    await tester.pumpWidget(
+      ChangeNotifierProvider<PlayerService>.value(
+        value: player,
+        child: MaterialApp(
+          home: Scaffold(body: LyricsView(lines: lines, offsetMs: 400)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(KaraokeLine), findsNothing);
+    await player.seek(const Duration(milliseconds: 2300));
+    await tester.pumpAndSettle();
+    expect(tester.widget<KaraokeLine>(find.byType(KaraokeLine)).offsetMs, 400);
+    await tester.tap(find.text('One line'));
+    expect(player.position, const Duration(milliseconds: 2200));
+  });
+
+  testWidgets('lyrics source comes after the last row and scrolls with it',
+      (tester) async {
+    final player = _Player();
+    addTearDown(player.dispose);
+    final lines = List.generate(
+      25,
+      (i) => LyricLine('Line ${i + 1}', Duration(seconds: i)),
+    );
+    await tester.pumpWidget(
+      ChangeNotifierProvider<PlayerService>.value(
+        value: player,
+        child: MaterialApp(
+          home: Scaffold(
+              body: LyricsView(lines: lines, source: LyricsSource.lrclib)),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final footer = find.text('Lyrics source · LRCLIB');
+    final initialY = tester.getTopLeft(footer).dy;
+    expect(initialY,
+        greaterThan(tester.getBottomLeft(find.byType(LyricsView)).dy));
+    expect(
+        initialY, greaterThan(tester.getBottomLeft(find.text('Line 25')).dy));
+    await tester.drag(find.byType(LyricsView), const Offset(0, -110));
+    await tester.pumpAndSettle();
+    expect(find.text('Follow lyrics'), findsOneWidget);
+    final scroller = tester.state<ScrollableState>(find.byType(Scrollable));
+    scroller.position.jumpTo(scroller.position.maxScrollExtent);
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(footer).dy, lessThan(initialY));
+    expect(tester.getTopLeft(footer).dy,
+        greaterThan(tester.getBottomLeft(find.text('Line 25')).dy));
+  });
+
   testWidgets('intro and interlude share the first lyric row anchor',
       (tester) async {
     final player = _Player();
