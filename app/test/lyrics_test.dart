@@ -185,6 +185,9 @@ lines:
       ),
     );
     final view = tester.state<ScrollableState>(find.byType(Scrollable));
+    Color? thumbColor() =>
+        tester.widget<RawScrollbar>(find.byType(RawScrollbar)).thumbColor;
+    expect(thumbColor(), Colors.transparent);
     await player.seek(const Duration(seconds: 8));
     await tester.pump();
     await tester.pumpAndSettle();
@@ -194,11 +197,13 @@ lines:
     await tester.drag(find.byType(LyricsView), const Offset(0, -180));
     await tester.pumpAndSettle();
     expect(find.text('Follow lyrics'), findsOneWidget);
+    expect(thumbColor(), isNot(Colors.transparent));
     expect(view.position.pixels, greaterThan(followed));
 
     await tester.tap(find.text('Follow lyrics'));
     await tester.pumpAndSettle();
     expect(find.text('Follow lyrics'), findsNothing);
+    expect(thumbColor(), Colors.transparent);
     expect(view.position.pixels, closeTo(followed, 1));
   });
 }

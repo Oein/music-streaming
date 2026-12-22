@@ -168,6 +168,7 @@ class _LyricsViewState extends State<LyricsView>
         _previousSize = size;
       }
       final canFollow = synced || progress != null;
+      final showScrollbar = !canFollow || !_following;
       final fontSize = (size.width * 0.102).clamp(25.0, 49.0) *
           (synced ? 1 : TossPanelLyricsMotion.unsyncedScale);
       // Toss Panel scales spacing and blur with its canvas, independently
@@ -207,45 +208,53 @@ class _LyricsViewState extends State<LyricsView>
                   }
                   return false;
                 },
-                child: Scrollbar(
+                child: RawScrollbar(
                   controller: _scroll,
                   interactive: false,
                   thumbVisibility: canFollow && !_following,
-                  child: SingleChildScrollView(
-                    controller: _scroll,
-                    padding: EdgeInsets.only(
-                      top: size.height * (synced ? _anchor : 0.5),
-                      bottom: size.height * (synced ? 1 - _anchor : 0.25),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        for (var i = 0; i < _lines.length; i++)
-                          Padding(
-                            key: _rows[i],
-                            padding: EdgeInsets.only(
-                                bottom: TossPanelLyricsMotion.lineGap * scale),
-                            child: _LyricMotion(
-                              key: ValueKey(_snap),
-                              scroll: _scroll,
-                              offset: _target,
-                              enabled: synced && _following && !reduceMotion,
-                              delay:
-                                  TossPanelLyricsMotion.staggerMs(i, cue.index),
-                              child: _withInterlude(
-                                  i,
-                                  scale,
-                                  _buildLine(
+                  thumbColor:
+                      showScrollbar ? Colors.white60 : Colors.transparent,
+                  notificationPredicate: (_) => showScrollbar,
+                  child: ScrollConfiguration(
+                    behavior: ScrollConfiguration.of(context)
+                        .copyWith(scrollbars: false),
+                    child: SingleChildScrollView(
+                      controller: _scroll,
+                      padding: EdgeInsets.only(
+                        top: size.height * (synced ? _anchor : 0.5),
+                        bottom: size.height * (synced ? 1 - _anchor : 0.25),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (var i = 0; i < _lines.length; i++)
+                            Padding(
+                              key: _rows[i],
+                              padding: EdgeInsets.only(
+                                  bottom:
+                                      TossPanelLyricsMotion.lineGap * scale),
+                              child: _LyricMotion(
+                                key: ValueKey(_snap),
+                                scroll: _scroll,
+                                offset: _target,
+                                enabled: synced && _following && !reduceMotion,
+                                delay: TossPanelLyricsMotion.staggerMs(
+                                    i, cue.index),
+                                child: _withInterlude(
                                     i,
-                                    cue,
-                                    fontSize,
                                     scale,
-                                    synced,
-                                    reduceMotion,
-                                  )),
+                                    _buildLine(
+                                      i,
+                                      cue,
+                                      fontSize,
+                                      scale,
+                                      synced,
+                                      reduceMotion,
+                                    )),
+                              ),
                             ),
-                          ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),

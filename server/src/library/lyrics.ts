@@ -37,11 +37,11 @@ type LrclibRecord = {
   lyricsfile?: string;
 };
 
-async function fetchLyrics(url: URL): Promise<Response> {
+async function fetchLyrics(url: URL, signal = AbortSignal.timeout(4500)): Promise<Response> {
   if (Date.now() < retryAfter) throw new Error("Lyrics provider rate limited");
   const response = await fetch(url, {
     headers: { "User-Agent": "music-streaming/0.1 (https://github.com/Oein/music-streaming)" },
-    signal: AbortSignal.timeout(4500),
+    signal,
   });
   if (response.status === 429) {
     const seconds = Number(response.headers.get("Retry-After"));
@@ -53,12 +53,15 @@ async function fetchLyrics(url: URL): Promise<Response> {
   return response;
 }
 
-export async function searchLyrics(query: string) {
+async function fetchSearch(params: URLSearchParams, signal?: AbortSignal): Promise<LrclibRecord[]> {
   const url = new URL("https://lrclib.net/api/search");
-  url.searchParams.set("q", query);
-  const response = await fetchLyrics(url);
-  if (!response.ok) return [];
-  const records = await response.json() as LrclibRecord[];
+  url.search = params.toString();
+  const response = await fetchLyrics(url, signal);
+  return response.ok ? await response.json() as LrclibRecord[] : [];
+}
+
+export async function searchLyrics(query: string) {
+  const records = await fetchSearch(new URLSearchParams({ q: query }));
   return records.filter((record) => record.hasWordSync || record.syncedLyrics?.trim() || record.plainLyrics?.trim())
     .map(({ id, trackName, artistName, albumName, duration, syncedLyrics, hasWordSync }) => ({
       id, trackName, artistName, albumName, duration, synced: Boolean(hasWordSync || syncedLyrics?.trim()), wordSynced: hasWordSync === true,
@@ -82,28 +85,76 @@ export async function lyricsById(id: number): Promise<Lyrics> {
   return response.ok ? recordLyrics(await response.json() as LrclibRecord) : empty;
 }
 
-async function lookup(url: URL): Promise<Lyrics> {
-  const response = await fetchLyrics(url);
-  const lyrics = response.ok ? recordLyrics(await response.json() as LrclibRecord) : empty;
+function hasTiming(lyrics: Lyrics): boolean {
+  return Boolean(lyrics.lyricsfile || (lyrics.synced && isTimedLrc(lyrics.synced)));
+}
+
+function normalizeName(name: string): string {
+  return name.normalize("NFKC").trim().replace(/\s+/gu, " ").toLowerCase();
+}
+
+async function findSynced(url: URL, duration: number, signal: AbortSignal) {
+  const title = url.searchParams.get("track_name")!;
+  const artist = url.searchParams.get("artist_name")!;
+  const album = normalizeName(url.searchParams.get("album_name") ?? "");
+  const candidates = await fetchSearch(
+    new URLSearchParams({ track_name: title, artist_name: artist }),
+    signal,
+  );
+  return candidates
+    .filter((record) => typeof record.trackName === "string" &&
+      typeof record.artistName === "string" &&
+      normalizeName(record.trackName) === normalizeName(title) &&
+      normalizeName(record.artistName) === normalizeName(artist) &&
+      Math.abs(record.duration - duration) <= 2)
+    .map((record) => ({
+      lyrics: recordLyrics(record),
+      sameAlbum: Boolean(album) && normalizeName(record.albumName ?? "") === album,
+      difference: Math.abs(record.duration - duration),
+    }))
+    .filter(({ lyrics }) => hasTiming(lyrics))
+    .sort((a, b) => Number(b.sameAlbum) - Number(a.sameAlbum) ||
+      a.difference - b.difference ||
+      Number(Boolean(b.lyrics.lyricsfile)) - Number(Boolean(a.lyrics.lyricsfile)))[0]?.lyrics;
+}
+
+async function lookup(url: URL, duration: number): Promise<Lyrics> {
+  const signal = AbortSignal.timeout(7000);
+  const response = await fetchLyrics(url, signal);
+  let lyrics = response.ok ? recordLyrics(await response.json() as LrclibRecord) : empty;
+  let ttl = 3600_000;
+  if (!hasTiming(lyrics) && duration > 0) {
+    try {
+      lyrics = await findSynced(url, duration, signal) ?? lyrics;
+    } catch {
+      // Keep a usable exact match if the alternate lookup is temporarily unavailable.
+      ttl = 60_000;
+    }
+  }
   if (cache.size >= 512) cache.delete(cache.keys().next().value!);
-  cache.set(url.href, { expires: Date.now() + 3600_000, lyrics });
+  cache.set(url.href, { expires: Date.now() + ttl, lyrics });
   return lyrics;
 }
 
 export async function trackLyrics(track: Track & { album: { name: string } | null }): Promise<Lyrics> {
   const extension = extname(track.filePath);
   const stem = extension ? track.filePath.slice(0, -extension.length) : track.filePath;
+  let localPlain = empty;
   for (const suffix of [".lrc", ".LRC"]) {
     const sidecar = await readFile(stem + suffix, "utf8").catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return "";
       throw error;
     });
-    if (sidecar.trim()) return { synced: sidecar.trim(), plain: null, source: "sidecar" };
+    const text = sidecar.trim();
+    if (!text) continue;
+    if (isTimedLrc(text)) return { synced: text, plain: null, source: "sidecar" };
+    if (!localPlain.plain) localPlain = { synced: null, plain: text, source: "sidecar" };
   }
 
   const metadata = await parseFile(track.filePath, { skipCovers: true }).catch(() => null);
   const tags = metadata?.common.lyrics ?? [];
   const plain = tags.find((tag) => tag.text?.trim())?.text?.trim() ?? null;
+  const embeddedLrc = tags.find((tag) => tag.text && isTimedLrc(tag.text))?.text?.trim();
   const timed = tags.find((tag) => tag.timeStampFormat === TimestampFormat.milliseconds &&
     tag.syncText.some((line) => line.timestamp != null && line.text.trim()));
   if (timed) {
@@ -113,11 +164,12 @@ export async function trackLyrics(track: Track & { album: { name: string } | nul
       const seconds = (timestamp % 60000 / 1000).toFixed(3).padStart(6, "0");
       return [`[${minutes}:${seconds}]${text}`];
     }).join("\n");
-    return { synced, plain, source: "embedded" };
+    if (isTimedLrc(synced)) return { synced, plain, source: "embedded" };
   }
-  if (plain) return { synced: plain, plain, source: "embedded" };
+  if (embeddedLrc) return { synced: embeddedLrc, plain, source: "embedded" };
+  if (plain && !localPlain.plain) localPlain = { synced: null, plain, source: "embedded" };
 
-  if (!track.artist?.trim()) return empty;
+  if (!track.artist?.trim()) return localPlain;
   const duration = Math.round(track.duration ?? 0);
   const url = new URL("https://lrclib.net/api/get");
   url.search = new URLSearchParams({
@@ -127,11 +179,18 @@ export async function trackLyrics(track: Track & { album: { name: string } | nul
     ...(duration >= 1 && duration <= 3600 && { duration: String(duration) }),
   }).toString();
   const cached = cache.get(url.href);
-  if (cached && cached.expires > Date.now()) return cached.lyrics;
-
   const existing = pending.get(url.href);
-  if (existing) return existing;
-  const request = lookup(url).finally(() => pending.delete(url.href));
-  pending.set(url.href, request);
-  return request;
+  const online = cached && cached.expires > Date.now()
+    ? Promise.resolve(cached.lyrics)
+    : existing ?? lookup(url, track.duration ?? 0).finally(() => pending.delete(url.href));
+  if ((!cached || cached.expires <= Date.now()) && !existing) {
+    pending.set(url.href, online);
+  }
+  try {
+    const lyrics = await online;
+    return hasTiming(lyrics) || !localPlain.plain ? lyrics : localPlain;
+  } catch (err) {
+    if (localPlain.plain) return localPlain;
+    throw err;
+  }
 }
