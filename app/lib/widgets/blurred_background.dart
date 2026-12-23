@@ -1,6 +1,6 @@
 import 'dart:ui';
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'cover_image.dart';
 
 class BlurredBackground extends StatelessWidget {
   final String? imageUrl;
@@ -30,9 +30,8 @@ class BlurredBackground extends StatelessWidget {
                       sigmaY: sigma,
                       tileMode: TileMode.decal,
                     ),
-                    child: CachedNetworkImage(
+                    child: CoverImage(
                       imageUrl: imageUrl!,
-                      fit: BoxFit.cover,
                       fadeInDuration: Duration.zero,
                     ),
                   ),

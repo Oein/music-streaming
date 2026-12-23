@@ -1,4 +1,3 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import '../widgets/safe_sides.dart';
 import 'package:provider/provider.dart';
@@ -8,6 +7,7 @@ import '../player/player_service.dart';
 import '../widgets/track_tile.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/track_cover.dart';
+import '../widgets/cover_image.dart';
 import 'album_detail_screen.dart';
 
 // Global search over albums and songs.
@@ -163,9 +163,7 @@ Widget albumTile(BuildContext context, Album a) {
         width: 44,
         height: 44,
         child: a.coverArtId != null
-            ? CachedNetworkImage(
-                imageUrl: api.coverUrl(a.coverArtId, size: 128),
-                fit: BoxFit.cover)
+            ? CoverImage(imageUrl: api.coverUrl(a.coverArtId, size: 128))
             : Container(color: Colors.white10, child: const Icon(Icons.album)),
       ),
     ),

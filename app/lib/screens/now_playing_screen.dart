@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
@@ -24,6 +23,7 @@ import 'lyrics_search_dialog.dart';
 import 'lyrics_timing_sheet.dart';
 import 'queue_screen.dart';
 import 'track_actions.dart' show addToPlaylistFlow;
+import '../widgets/cover_image.dart';
 
 // Now Playing, cloned from the "beautifulfullscreen" design
 // (github.com/Oein/beautifulfullscreen): a blurred cover-art background, the
@@ -1146,9 +1146,8 @@ class _CoverArt extends StatelessWidget {
         child: ClipRRect(
           borderRadius: BorderRadius.circular(16),
           child: track.coverArtId != null
-              ? CachedNetworkImage(
+              ? CoverImage(
                   imageUrl: api.coverUrl(track.coverArtId, size: 512),
-                  fit: BoxFit.cover,
                 )
               : Container(
                   color: Colors.white10,
@@ -1765,10 +1764,9 @@ class _UpNextPreviewState extends State<_UpNextPreview> {
                 width: 46,
                 height: 46,
                 child: next.coverArtId != null
-                    ? CachedNetworkImage(
+                    ? CoverImage(
                         imageUrl:
                             widget.api.coverUrl(next.coverArtId, size: 128),
-                        fit: BoxFit.cover,
                       )
                     : Container(
                         color: Colors.white10,

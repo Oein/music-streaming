@@ -1,4 +1,3 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import '../widgets/safe_sides.dart';
 import 'package:provider/provider.dart';
@@ -8,6 +7,7 @@ import '../player/player_service.dart';
 import '../widgets/download_button.dart';
 import '../widgets/track_tile.dart';
 import '../widgets/mini_player.dart';
+import '../widgets/cover_image.dart';
 
 class AlbumDetailScreen extends StatefulWidget {
   final Album album;
@@ -35,7 +35,8 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
     return Scaffold(
       appBar: AppBar(title: Text(widget.album.name)),
       bottomNavigationBar: const MiniPlayer(),
-      body: SafeSides(child: FutureBuilder<List<Track>>(
+      body: SafeSides(
+          child: FutureBuilder<List<Track>>(
         future: _future,
         builder: (context, snap) {
           if (snap.connectionState != ConnectionState.done) {
@@ -56,11 +57,10 @@ class _AlbumDetailScreenState extends State<AlbumDetailScreen> {
                           width: 96,
                           height: 96,
                           child: widget.album.coverArtId != null
-                              ? CachedNetworkImage(
+                              ? CoverImage(
                                   imageUrl: api.coverUrl(
                                       widget.album.coverArtId,
                                       size: 256),
-                                  fit: BoxFit.cover,
                                 )
                               : Container(
                                   color: Colors.white10,

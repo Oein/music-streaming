@@ -1,10 +1,10 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../api/api_client.dart';
 import '../models/models.dart';
 import '../settings/settings_service.dart';
 import 'album_detail_screen.dart';
+import '../widgets/cover_image.dart';
 
 class AlbumsScreen extends StatefulWidget {
   const AlbumsScreen({super.key});
@@ -53,9 +53,8 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                     width: 48,
                     height: 48,
                     child: a.coverArtId != null
-                        ? CachedNetworkImage(
-                            imageUrl: api.coverUrl(a.coverArtId, size: 128),
-                            fit: BoxFit.cover)
+                        ? CoverImage(
+                            imageUrl: api.coverUrl(a.coverArtId, size: 128))
                         : const _CoverFallback(),
                   ),
                 ),
@@ -110,12 +109,10 @@ class _AlbumsScreenState extends State<AlbumsScreen> {
                         child: ClipRRect(
                           borderRadius: BorderRadius.circular(12),
                           child: a.coverArtId != null
-                              ? CachedNetworkImage(
+                              ? CoverImage(
                                   imageUrl:
                                       api.coverUrl(a.coverArtId, size: 400),
-                                  fit: BoxFit.cover,
-                                  errorWidget: (_, __, ___) =>
-                                      const _CoverFallback(),
+                                  fallback: const _CoverFallback(),
                                 )
                               : const _CoverFallback(),
                         ),

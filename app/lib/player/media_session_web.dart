@@ -7,6 +7,13 @@ import 'dart:js_interop_unsafe';
 @JS('globalThis')
 external JSObject get _global;
 
+({
+  String title,
+  String? artist,
+  String? album,
+  String? artworkUrl
+})? _lastMetadata;
+
 JSObject? get _ms {
   try {
     if (!_global.has('navigator')) return null;
@@ -57,6 +64,11 @@ void setMediaMetadata({
   String? album,
   String? artworkUrl,
 }) {
+  final metadata =
+      (title: title, artist: artist, album: album, artworkUrl: artworkUrl);
+  // Position updates call this method too. Replacing identical metadata makes
+  // Firefox load the media artwork again even while the same track is playing.
+  if (_lastMetadata == metadata) return;
   final ms = _ms;
   if (ms == null) return;
   try {
@@ -68,12 +80,13 @@ void setMediaMetadata({
       final img = JSObject();
       img.setProperty('src'.toJS, artworkUrl.toJS);
       img.setProperty('sizes'.toJS, '512x512'.toJS);
-      img.setProperty('type'.toJS, 'image/jpeg'.toJS);
+      img.setProperty('type'.toJS, 'image/webp'.toJS);
       init.setProperty('artwork'.toJS, <JSAny>[img].toJS);
     }
     final ctor = _global.getProperty<JSFunction>('MediaMetadata'.toJS);
     final meta = ctor.callAsConstructor<JSObject>(init);
     ms.setProperty('metadata'.toJS, meta);
+    _lastMetadata = metadata;
   } catch (_) {}
 }
 

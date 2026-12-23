@@ -1,4 +1,3 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../api/api_client.dart';
@@ -7,6 +6,7 @@ import '../player/player_service.dart';
 import '../remote/remote_service.dart';
 import '../settings/settings_service.dart';
 import '../screens/now_playing_screen.dart';
+import 'cover_image.dart';
 
 class MiniPlayer extends StatelessWidget {
   // When true (default), the player reserves and pads the bottom system inset
@@ -110,10 +110,9 @@ class MiniPlayer extends StatelessWidget {
                         width: 48,
                         height: 48,
                         child: track!.coverArtId != null
-                            ? CachedNetworkImage(
+                            ? CoverImage(
                                 imageUrl:
-                                    api.coverUrl(track.coverArtId, size: 128),
-                                fit: BoxFit.cover)
+                                    api.coverUrl(track.coverArtId, size: 128))
                             : Container(
                                 color: Colors.white10,
                                 child: const Icon(Icons.music_note)),

@@ -1,4 +1,3 @@
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import '../widgets/safe_sides.dart';
 import 'package:provider/provider.dart';
@@ -6,6 +5,7 @@ import '../api/api_client.dart';
 import '../models/models.dart';
 import '../player/player_service.dart';
 import '../widgets/track_tile.dart';
+import '../widgets/cover_image.dart';
 
 class QueueScreen extends StatelessWidget {
   const QueueScreen({super.key});
@@ -17,9 +17,8 @@ class QueueScreen extends StatelessWidget {
         width: 44,
         height: 44,
         child: t.coverArtId != null
-            ? CachedNetworkImage(
+            ? CoverImage(
                 imageUrl: api.coverUrl(t.coverArtId, size: 128),
-                fit: BoxFit.cover,
               )
             : Container(
                 color: Colors.white10,
