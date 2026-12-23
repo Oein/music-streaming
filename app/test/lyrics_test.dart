@@ -31,6 +31,26 @@ class _Player extends ChangeNotifier implements PlayerService {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _FramePlayer extends _Player {
+  Duration framePosition = Duration.zero;
+  int positionReads = 0;
+  bool _playing = false;
+
+  @override
+  Duration get precisePosition {
+    positionReads++;
+    return framePosition;
+  }
+
+  @override
+  bool get hasContinuousPosition => _playing;
+
+  void setPlaying(bool playing) {
+    _playing = playing;
+    notifyListeners();
+  }
+}
+
 class _AnnotationApi extends ApiClient {
   @override
   Future<Map<LyricLine, LyricAnnotation>> annotateLyrics(
@@ -344,6 +364,39 @@ lines:
     await tester.pumpAndSettle();
     expect(gap, findsNothing);
     expect(tester.getCenter(find.text('Third line')).dy, closeTo(center, 1));
+  });
+
+  testWidgets('intro dots repaint between player updates and stop when paused',
+      (tester) async {
+    final player = _FramePlayer();
+    addTearDown(player.dispose);
+    await tester.pumpWidget(ChangeNotifierProvider<PlayerService>.value(
+      value: player,
+      child: const MaterialApp(
+        home: Scaffold(
+          body: LyricsView(
+              lines: [LyricLine('First line', Duration(seconds: 12))]),
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.bySemanticsLabel('Instrumental break'), findsOneWidget);
+    player.setPlaying(true);
+    await tester.pump();
+
+    for (final time in [16, 32, 48]) {
+      final before = player.positionReads;
+      player.framePosition = Duration(milliseconds: time);
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(player.positionReads, greaterThan(before));
+    }
+    expect(player.position, Duration.zero);
+
+    player.setPlaying(false);
+    await tester.pumpAndSettle();
+    final pausedReads = player.positionReads;
+    await tester.pump(const Duration(milliseconds: 48));
+    expect(player.positionReads, pausedReads);
   });
 
   testWidgets('manual browsing can return to the playing line', (tester) async {

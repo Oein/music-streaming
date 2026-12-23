@@ -698,7 +698,7 @@ class _LyricsViewState extends State<LyricsView>
   }
 }
 
-class _InterludeDots extends StatelessWidget {
+class _InterludeDots extends StatefulWidget {
   const _InterludeDots({
     required this.start,
     required this.end,
@@ -714,60 +714,118 @@ class _InterludeDots extends StatelessWidget {
   final Animation<double> openness;
 
   @override
+  State<_InterludeDots> createState() => _InterludeDotsState();
+}
+
+class _InterludeDotsState extends State<_InterludeDots>
+    with SingleTickerProviderStateMixin {
+  late final _frames = AnimationController(
+    vsync: this,
+    duration: const Duration(seconds: 1),
+  );
+
+  @override
+  void dispose() {
+    _frames.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
-    final progress = context.select<PlayerService, double>((player) {
-      final span = end - start;
-      if (span <= 0) return 1;
-      return ((player.position.inMilliseconds - offsetMs - start) / span)
-          .clamp(0.0, 1.0);
-    });
+    final player = context.read<PlayerService>();
+    final continuous = context.select<PlayerService, bool>(
+      (player) => player.hasContinuousPosition,
+    );
+    final reduceMotion = MediaQuery.disableAnimationsOf(context);
     return AnimatedBuilder(
-      animation: openness,
-      builder: (context, _) {
-        final open = openness.value;
+      animation: widget.openness,
+      child: RepaintBoundary(
+        child: CustomPaint(
+          painter: _InterludePainter(
+            player: player,
+            openness: widget.openness,
+            start: widget.start,
+            end: widget.end,
+            offsetMs: widget.offsetMs,
+            scale: widget.scale,
+            repaint: Listenable.merge([player, widget.openness, _frames]),
+          ),
+        ),
+      ),
+      builder: (context, child) {
+        final open = widget.openness.value;
+        if (open > 0 && continuous && !reduceMotion) {
+          if (!_frames.isAnimating) _frames.repeat();
+        } else if (_frames.isAnimating) {
+          _frames.stop();
+        }
         if (open == 0) return const SizedBox.shrink();
-        final rowHeight =
-            TossPanelLyricsMotion.interludeRowHeight * scale * open;
-        final cell = TossPanelLyricsMotion.dotCell * scale;
-        final canvasScale = (rowHeight / cell).clamp(0.0, 1.0);
         return Semantics(
           label: 'Instrumental break',
           child: SizedBox(
-            height: rowHeight,
-            child: Row(
-              children: [
-                for (var index = 0; index < 3; index++) ...[
-                  if (index > 0)
-                    SizedBox(
-                        width: TossPanelLyricsMotion.dotGap * scale * open),
-                  SizedBox(
-                    width: cell,
-                    child: Center(
-                      child: Builder(builder: (context) {
-                        final dot =
-                            TossPanelLyricsMotion.dot(index, progress, open);
-                        final diameter = TossPanelLyricsMotion.dotSize *
-                            scale *
-                            canvasScale *
-                            dot.scale;
-                        return DecoratedBox(
-                          decoration: BoxDecoration(
-                            shape: BoxShape.circle,
-                            color: Colors.white.withValues(alpha: dot.alpha),
-                          ),
-                          child: SizedBox.square(dimension: diameter),
-                        );
-                      }),
-                    ),
-                  ),
-                ],
-              ],
-            ),
+            height:
+                TossPanelLyricsMotion.interludeRowHeight * widget.scale * open,
+            width: (3 * TossPanelLyricsMotion.dotCell +
+                    2 * TossPanelLyricsMotion.dotGap * open) *
+                widget.scale,
+            child: child,
           ),
         );
       },
     );
   }
+}
+
+class _InterludePainter extends CustomPainter {
+  _InterludePainter({
+    required this.player,
+    required this.openness,
+    required this.start,
+    required this.end,
+    required this.offsetMs,
+    required this.scale,
+    required super.repaint,
+  });
+
+  final PlayerService player;
+  final Animation<double> openness;
+  final int start;
+  final int end;
+  final int offsetMs;
+  final double scale;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    // Sample the player's clock at paint time, between position stream events.
+    final at = player.precisePosition.inMilliseconds - offsetMs;
+    final span = end - start;
+    final progress = span > 0 ? ((at - start) / span).clamp(0.0, 1.0) : 1.0;
+    final open = openness.value;
+    final cell = TossPanelLyricsMotion.dotCell * scale;
+    final step = cell + TossPanelLyricsMotion.dotGap * scale * open;
+    final baseRadius = TossPanelLyricsMotion.dotSize *
+        scale *
+        (size.height / cell).clamp(0.0, 1.0) /
+        2;
+    final paint = Paint();
+    for (var index = 0; index < 3; index++) {
+      final dot = TossPanelLyricsMotion.dot(index, progress, open);
+      canvas.drawCircle(
+        Offset(cell / 2 + step * index, size.height / 2),
+        baseRadius * dot.scale,
+        paint..color = Colors.white.withValues(alpha: dot.alpha),
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(_InterludePainter oldDelegate) =>
+      player != oldDelegate.player ||
+      openness != oldDelegate.openness ||
+      start != oldDelegate.start ||
+      end != oldDelegate.end ||
+      offsetMs != oldDelegate.offsetMs ||
+      scale != oldDelegate.scale;
 }
 
 class _LyricMotion extends StatelessWidget {
