@@ -13,6 +13,7 @@ const STATEMENTS = [
     "synced" BOOLEAN NOT NULL,
     "lyricsfile" TEXT,
     "source" TEXT,
+    "disabled" BOOLEAN NOT NULL DEFAULT false,
     CONSTRAINT "TrackLyrics_trackId_fkey" FOREIGN KEY ("trackId") REFERENCES "Track" ("id") ON DELETE CASCADE ON UPDATE CASCADE
   )`,
   `CREATE TABLE IF NOT EXISTS "ListenEvent" (
@@ -44,5 +45,8 @@ export async function ensureSchema(): Promise<void> {
   }
   if (!columns.some(({ name }) => name === "source")) {
     await prisma.$executeRaw`ALTER TABLE "TrackLyrics" ADD COLUMN "source" TEXT`;
+  }
+  if (!columns.some(({ name }) => name === "disabled")) {
+    await prisma.$executeRaw`ALTER TABLE "TrackLyrics" ADD COLUMN "disabled" BOOLEAN NOT NULL DEFAULT false`;
   }
 }

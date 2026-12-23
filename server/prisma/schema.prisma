@@ -71,6 +71,7 @@ model TrackLyrics {
   synced     Boolean
   lyricsfile String?
   source     String?
+  disabled   Boolean @default(false)
 }
 
 model CoverArt {

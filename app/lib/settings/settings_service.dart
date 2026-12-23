@@ -29,6 +29,13 @@ class SettingsService extends ChangeNotifier {
   // Force server-side AAC transcoding instead of native lossless playback.
   // Trades audio quality for smaller/smoother (cached, seekable) streams.
   bool forceAac = false;
+  bool showLyricsByDefault = true;
+  double lyricsFontScale = 1;
+  int lyricsContextLines = -1;
+  int lyricsFullscreenDelay = 0;
+  bool estimateLyricTiming = false;
+  String lyricsPronunciation = 'none';
+  String lyricsTranslation = '';
 
   final Map<String, int> _lyricsOffsets = {};
 
@@ -71,6 +78,21 @@ class SettingsService extends ChangeNotifier {
         albumSort = (j['albumSort'] as String?) ?? albumSort;
         volume = (j['volume'] as num?)?.toDouble().clamp(0.0, 1.0) ?? volume;
         forceAac = (j['forceAac'] as bool?) ?? forceAac;
+        showLyricsByDefault =
+            (j['showLyricsByDefault'] as bool?) ?? showLyricsByDefault;
+        lyricsFontScale =
+            (j['lyricsFontScale'] as num?)?.toDouble().clamp(0.85, 1.2) ??
+                lyricsFontScale;
+        lyricsContextLines =
+            (j['lyricsContextLines'] as int?) ?? lyricsContextLines;
+        lyricsFullscreenDelay =
+            (j['lyricsFullscreenDelay'] as int?) ?? lyricsFullscreenDelay;
+        estimateLyricTiming =
+            (j['estimateLyricTiming'] as bool?) ?? estimateLyricTiming;
+        lyricsPronunciation =
+            (j['lyricsPronunciation'] as String?) ?? lyricsPronunciation;
+        lyricsTranslation =
+            (j['lyricsTranslation'] as String?) ?? lyricsTranslation;
         final offsets = j['lyricsOffsets'];
         if (offsets is Map<String, dynamic>) {
           for (final entry in offsets.entries) {
@@ -98,6 +120,13 @@ class SettingsService extends ChangeNotifier {
           'albumSort': albumSort,
           'volume': volume,
           'forceAac': forceAac,
+          'showLyricsByDefault': showLyricsByDefault,
+          'lyricsFontScale': lyricsFontScale,
+          'lyricsContextLines': lyricsContextLines,
+          'lyricsFullscreenDelay': lyricsFullscreenDelay,
+          'estimateLyricTiming': estimateLyricTiming,
+          'lyricsPronunciation': lyricsPronunciation,
+          'lyricsTranslation': lyricsTranslation,
           'lyricsOffsets': _lyricsOffsets,
         }),
       );
@@ -116,6 +145,13 @@ class SettingsService extends ChangeNotifier {
     String? albumSort,
     double? volume,
     bool? forceAac,
+    bool? showLyricsByDefault,
+    double? lyricsFontScale,
+    int? lyricsContextLines,
+    int? lyricsFullscreenDelay,
+    bool? estimateLyricTiming,
+    String? lyricsPronunciation,
+    String? lyricsTranslation,
   }) async {
     var playbackChanged = false;
     var formatChanged = false;
@@ -137,6 +173,15 @@ class SettingsService extends ChangeNotifier {
       this.forceAac = forceAac;
       formatChanged = true;
     }
+    this.showLyricsByDefault = showLyricsByDefault ?? this.showLyricsByDefault;
+    this.lyricsFontScale =
+        lyricsFontScale?.clamp(0.85, 1.2) ?? this.lyricsFontScale;
+    this.lyricsContextLines = lyricsContextLines ?? this.lyricsContextLines;
+    this.lyricsFullscreenDelay =
+        lyricsFullscreenDelay ?? this.lyricsFullscreenDelay;
+    this.estimateLyricTiming = estimateLyricTiming ?? this.estimateLyricTiming;
+    this.lyricsPronunciation = lyricsPronunciation ?? this.lyricsPronunciation;
+    this.lyricsTranslation = lyricsTranslation ?? this.lyricsTranslation;
     await _save();
     notifyListeners();
     if (playbackChanged) _playbackConfigListeners.forEach((f) => f());

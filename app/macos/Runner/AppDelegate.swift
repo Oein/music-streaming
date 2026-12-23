@@ -24,6 +24,13 @@ class AppDelegate: FlutterAppDelegate {
     showMainWindow()
   }
 
+  @IBAction func openSettings(_ sender: Any?) {
+    showMainWindow()
+    guard let controller = mainFlutterWindow?.contentViewController as? FlutterViewController else { return }
+    let channel = FlutterMethodChannel(name: "musicplayer/settings", binaryMessenger: controller.engine.binaryMessenger)
+    channel.invokeMethod("openSettings", arguments: nil)
+  }
+
   // Bring back the app's real window (not the menu-bar status window). After a
   // close the window is only hidden (isReleasedWhenClosed = false), so ordering
   // it front reuses the same Flutter engine.

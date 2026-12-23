@@ -101,8 +101,7 @@ class _HomeScreenState extends State<HomeScreen> {
             Navigator.push(context,
                 MaterialPageRoute(builder: (_) => const StatsScreen()));
           } else if (v == 'settings') {
-            Navigator.push(context,
-                MaterialPageRoute(builder: (_) => const SettingsScreen()));
+            SettingsScreen.open(Navigator.of(context));
           } else if (v == 'logout') {
             context.read<ApiClient>().logout();
           }

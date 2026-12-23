@@ -120,6 +120,7 @@ class ApiClient extends ChangeNotifier {
       plain: data['plain'] as String?,
       lyricsfile: data['lyricsfile'] as String?,
       source: LyricsSource.fromJson(data['source']),
+      disabled: data['disabled'] == true,
     );
   }
 
@@ -147,7 +148,54 @@ class ApiClient extends ChangeNotifier {
       plain: data['plain'] as String?,
       lyricsfile: data['lyricsfile'] as String?,
       source: LyricsSource.fromJson(data['source']),
+      disabled: false,
     );
+  }
+
+  Future<void> deleteLyrics(int trackId) async {
+    await _send('DELETE', '/api/tracks/$trackId/lyrics');
+  }
+
+  Future<void> restoreAutomaticLyrics(int trackId) async {
+    await _send('POST', '/api/tracks/$trackId/lyrics/restore');
+  }
+
+  Future<Map<LyricLine, LyricAnnotation>> annotateLyrics(
+    List<LyricLine> lines, {
+    String pronunciation = 'none',
+    String translation = '',
+    bool estimate = false,
+  }) async {
+    final annotated = <LyricLine, LyricAnnotation>{};
+    for (var first = 0; first < lines.length; first += 256) {
+      final batch = lines.skip(first).take(256).toList();
+      final response = await _send('POST', '/api/lyrics/annotations', {
+        'pronunciation': pronunciation,
+        'translation': translation,
+        'lines': [
+          for (var i = 0; i < batch.length; i++)
+            {
+              'text': batch[i].text.length <= 1000 ? batch[i].text : '',
+              if (estimate &&
+                  batch[i].segments.isEmpty &&
+                  batch[i].position != null)
+                ...{
+                  'startTime': batch[i].position!.inMilliseconds,
+                  'endTime': batch[i].endMs ??
+                      (first + i + 1 < lines.length
+                          ? lines[first + i + 1].position?.inMilliseconds
+                          : null),
+                }..removeWhere((_, value) => value == null),
+            },
+        ],
+      }).timeout(const Duration(seconds: 15)) as List;
+      if (response.length != batch.length) continue;
+      for (var i = 0; i < batch.length; i++) {
+        annotated[batch[i]] = LyricAnnotation.fromJson(
+            response[i] as Map<String, dynamic>, batch[i].text);
+      }
+    }
+    return annotated;
   }
 
   Future<dynamic> _send(String method, String path, [Object? body]) async {

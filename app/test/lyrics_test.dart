@@ -1,7 +1,9 @@
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
 
+import '../lib/api/api_client.dart';
 import '../lib/models/lyrics.dart';
 import '../lib/models/toss_panel_lyrics_motion.dart';
 import '../lib/player/player_service.dart';
@@ -27,6 +29,31 @@ class _Player extends ChangeNotifier implements PlayerService {
 
   @override
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+class _AnnotationApi extends ApiClient {
+  @override
+  Future<Map<LyricLine, LyricAnnotation>> annotateLyrics(
+    List<LyricLine> lines, {
+    String pronunciation = 'none',
+    String translation = '',
+    bool estimate = false,
+  }) async =>
+      {
+        for (final line in lines)
+          line: LyricAnnotation.fromJson({
+            if (pronunciation == 'furigana')
+              'readings': [
+                {'base': '未来', 'text': 'みらい'}
+              ],
+            if (translation == 'en') 'translation': 'Future',
+            if (estimate)
+              'syllables': [
+                {'text': '未', 'startTime': 0, 'endTime': 700},
+                {'text': '来', 'startTime': 700, 'endTime': 1400},
+              ],
+          }, line.text),
+      };
 }
 
 void main() {
@@ -155,6 +182,52 @@ lines:
     expect(player.position, const Duration(milliseconds: 2200));
   });
 
+  testWidgets('tapping a lyric displaced by the intro seeks to that line',
+      (tester) async {
+    final player = _Player();
+    addTearDown(player.dispose);
+    var menusOpened = 0;
+    final lines = parseLyrics(synced: '''
+[00:12.00]First line
+[00:16.00]Second line
+[00:20.00]Third line
+''');
+    await tester.pumpWidget(
+      ChangeNotifierProvider<PlayerService>.value(
+        value: player,
+        child: MaterialApp(
+          home: Scaffold(
+            body: LyricsView(
+              lines: lines,
+              offsetMs: 250,
+              onMenu: () => menusOpened++,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final intro = find.bySemanticsLabel('Instrumental break');
+    final firstLine = tester.getCenter(find.text('First line'));
+    expect(intro, findsOneWidget);
+    await tester.tapAt(tester.getCenter(intro));
+    await tester.longPressAt(firstLine);
+    await tester.tapAt(firstLine,
+        kind: PointerDeviceKind.mouse, buttons: kSecondaryMouseButton);
+    expect(menusOpened, 2);
+    expect(player.position, Duration.zero);
+
+    // The dots shift the first line below its original row bounds.
+    await tester.tapAt(firstLine);
+    await tester.pumpAndSettle();
+    expect(player.position, const Duration(milliseconds: 12250));
+    expect(intro, findsNothing);
+
+    await tester.tapAt(tester.getCenter(find.text('Second line')),
+        kind: PointerDeviceKind.mouse);
+    expect(player.position, const Duration(milliseconds: 16250));
+  });
+
   testWidgets('lyrics source comes after the last row and scrolls with it',
       (tester) async {
     final player = _Player();
@@ -190,6 +263,41 @@ lines:
         greaterThan(tester.getBottomLeft(find.text('Line 25')).dy));
   });
 
+  testWidgets(
+      'furigana and translation keep karaoke timing and the seek target',
+      (tester) async {
+    final player = _Player()..position = const Duration(milliseconds: 300);
+    final api = _AnnotationApi();
+    addTearDown(player.dispose);
+    addTearDown(api.dispose);
+    await tester.pumpWidget(ChangeNotifierProvider<PlayerService>.value(
+      value: player,
+      child: MaterialApp(
+          home: Scaffold(
+              body: LyricsView(
+        api: api,
+        lines: const [LyricLine('未来', Duration.zero)],
+        offsetMs: 200,
+        pronunciation: 'furigana',
+        translation: 'en',
+        estimateTiming: true,
+      ))),
+    ));
+    await tester.pumpAndSettle();
+    final kanji = find.text('未来');
+    final furigana = find.text('みらい');
+    expect(tester.getCenter(kanji).dy,
+        closeTo(tester.getCenter(find.byType(LyricsView)).dy, 0.1));
+    expect(tester.getBottomLeft(furigana).dy,
+        lessThanOrEqualTo(tester.getTopLeft(kanji).dy));
+    expect(tester.getTopLeft(find.text('Future')).dy,
+        greaterThanOrEqualTo(tester.getBottomLeft(kanji).dy));
+    expect(tester.widget<KaraokeLine>(find.byType(KaraokeLine)).line.segments,
+        hasLength(2));
+    await tester.tap(furigana);
+    expect(player.position, const Duration(milliseconds: 200));
+  });
+
   testWidgets('intro and interlude share the first lyric row anchor',
       (tester) async {
     final player = _Player();
@@ -212,23 +320,30 @@ lines:
     final gap = find.bySemanticsLabel('Instrumental break');
     expect(gap, findsOneWidget);
     final introTop = tester.getTopLeft(gap).dy;
+    final center = tester.getCenter(find.byType(LyricsView)).dy;
+    expect(tester.getCenter(gap).dy, closeTo(center, 1));
     expect(
         tester.getTopLeft(find.text('First line')).dy, greaterThan(introTop));
 
     await player.seek(const Duration(seconds: 12));
     await tester.pumpAndSettle();
     expect(gap, findsNothing);
-    expect(tester.getTopLeft(find.text('First line')).dy, closeTo(introTop, 1));
+    expect(tester.getCenter(find.text('First line')).dy, closeTo(center, 1));
 
     await player.seek(const Duration(seconds: 23));
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 90));
+    final openingHeight = tester.getSize(gap).height;
     await tester.pumpAndSettle();
     expect(gap, findsOneWidget);
-    expect(tester.getTopLeft(gap).dy, closeTo(introTop, 1));
+    expect(tester.getSize(gap).height, greaterThan(openingHeight));
+    expect(tester.getCenter(gap).dy, closeTo(center, 1));
 
     await player.seek(const Duration(seconds: 27));
     await tester.pumpAndSettle();
     expect(gap, findsNothing);
-    expect(tester.getTopLeft(find.text('Third line')).dy, closeTo(introTop, 1));
+    expect(tester.getCenter(find.text('Third line')).dy, closeTo(center, 1));
   });
 
   testWidgets('manual browsing can return to the playing line', (tester) async {
@@ -267,5 +382,44 @@ lines:
     expect(find.text('Follow lyrics'), findsNothing);
     expect(thumbColor(), Colors.transparent);
     expect(view.position.pixels, closeTo(followed, 1));
+  });
+
+  testWidgets('focused lyrics center a wrapped line and limit surrounding rows',
+      (tester) async {
+    const focus =
+        'A long lyric with enough words to wrap onto more than one line';
+    final player = _Player()..position = const Duration(seconds: 3);
+    addTearDown(player.dispose);
+    final lines = List.generate(
+        10, (i) => LyricLine(i == 3 ? focus : 'Line $i', Duration(seconds: i)));
+    await tester.pumpWidget(ChangeNotifierProvider<PlayerService>.value(
+      value: player,
+      child: MaterialApp(
+          home: Scaffold(
+              body: Center(
+                  child: SizedBox(
+        width: 390,
+        height: 560,
+        child: LyricsView(lines: lines, contextLines: 1),
+      )))),
+    ));
+    await tester.pumpAndSettle();
+    double opacity(String text) => tester
+        .widget<AnimatedOpacity>(find.ancestor(
+          of: find.text(text),
+          matching: find.byType(AnimatedOpacity),
+        ))
+        .opacity;
+    expect(tester.getCenter(find.text(focus)).dy,
+        closeTo(tester.getCenter(find.byType(LyricsView)).dy, 1));
+    expect(opacity('Line 1'), 0);
+    expect(opacity('Line 2'), 1);
+    expect(opacity('Line 4'), 1);
+    expect(opacity('Line 5'), 0);
+
+    await tester.drag(find.byType(LyricsView), const Offset(0, -120));
+    await tester.pumpAndSettle();
+    expect(find.text('Follow lyrics'), findsOneWidget);
+    expect(opacity('Line 5'), 1);
   });
 }

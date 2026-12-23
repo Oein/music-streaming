@@ -1,5 +1,13 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:musicplayer/api/api_client.dart';
+import 'package:musicplayer/cache/audio_cache_service.dart';
+import 'package:musicplayer/main.dart';
+import 'package:musicplayer/remote/device_identity.dart';
+import 'package:musicplayer/screens/settings_screen.dart';
 import 'package:musicplayer/settings/settings_service.dart';
+import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 void main() {
@@ -9,12 +17,27 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final a = SettingsService();
     await a.load();
-    await a.update(forceAac: true, volume: 0.4);
+    await a.update(
+      forceAac: true,
+      volume: 0.4,
+      showLyricsByDefault: false,
+      lyricsFontScale: 1.2,
+      lyricsFullscreenDelay: 10,
+      estimateLyricTiming: true,
+      lyricsPronunciation: 'furigana',
+      lyricsTranslation: 'ko',
+    );
 
     final b = SettingsService(); // fresh launch
     await b.load();
     expect(b.forceAac, isTrue);
     expect(b.volume, 0.4);
+    expect(b.showLyricsByDefault, isFalse);
+    expect(b.lyricsFontScale, 1.2);
+    expect(b.lyricsFullscreenDelay, 10);
+    expect(b.estimateLyricTiming, isTrue);
+    expect(b.lyricsPronunciation, 'furigana');
+    expect(b.lyricsTranslation, 'ko');
   });
 
   test('lyrics offsets persist separately by server and track', () async {
@@ -31,4 +54,78 @@ void main() {
     expect(reloaded.lyricsOffsetMs('https://two.example', 4), -200);
     expect(reloaded.lyricsOffsetMs('https://one.example', 5), 0);
   });
+
+  testWidgets('tablet settings use a sidebar and open only one settings route',
+      (tester) async {
+    tester.view.physicalSize = const Size(768, 1024);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    SharedPreferences.setMockInitialValues({});
+    final settings = SettingsService();
+    final navigator = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider(create: (_) => settings),
+        ChangeNotifierProvider(
+            create: (_) => AudioCacheService(ApiClient(), settings)),
+      ],
+      child: MaterialApp(
+          navigatorKey: navigator, home: const Scaffold(body: Text('Home'))),
+    ));
+    SettingsScreen.open(navigator.currentState!);
+    SettingsScreen.open(navigator.currentState!);
+    await tester.pumpAndSettle();
+
+    final section = find.widgetWithText(ListTile, 'Lyrics');
+    await tester.tap(section);
+    await tester.pumpAndSettle();
+    final pronunciation = find.text('Pronunciation');
+    expect(tester.getRect(pronunciation).left,
+        greaterThan(tester.getRect(section).right));
+    expect(find.text('Preload upcoming tracks'), findsNothing);
+    await tester.tap(pronunciation);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Furigana'));
+    await tester.pumpAndSettle();
+    expect(settings.lyricsPronunciation, 'furigana');
+
+    tester.view.physicalSize = const Size(390, 820);
+    await tester.pumpAndSettle();
+    expect(section, findsNothing);
+    expect(find.text('Preload upcoming tracks'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    navigator.currentState!.pop();
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsScreen), findsNothing);
+  });
+
+  testWidgets('macOS menu command opens Settings and ignores repeats',
+      (tester) async {
+    final api = ApiClient();
+    final settings = SettingsService();
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider(create: (_) => api),
+        ChangeNotifierProvider(create: (_) => settings),
+        ChangeNotifierProvider(create: (_) => AudioCacheService(api, settings)),
+      ],
+      child: MusicApp(identity: DeviceIdentity('test', 'Mac')),
+    ));
+    final message = const StandardMethodCodec()
+        .encodeMethodCall(const MethodCall('openSettings'));
+    for (var i = 0; i < 2; i++) {
+      await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+        'musicplayer/settings',
+        message,
+        null,
+      );
+    }
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsScreen), findsOneWidget);
+    Navigator.of(tester.element(find.byType(SettingsScreen))).pop();
+    await tester.pumpAndSettle();
+    expect(find.byType(SettingsScreen), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant({TargetPlatform.macOS}));
 }

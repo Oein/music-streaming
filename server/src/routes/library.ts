@@ -2,6 +2,7 @@ import type { FastifyInstance } from "fastify";
 import sharp from "sharp";
 import { Prisma } from "@prisma/client";
 import { isTimedLrc, lyricsById, searchLyrics, trackLyrics } from "../library/lyrics.js";
+import { annotateLyrics, pronunciationModes, translationLanguages } from "../library/lyrics_annotations/index.js";
 import { requireAuth } from "../auth/auth.js";
 import { prisma } from "../db/client.js";
 
@@ -119,6 +120,23 @@ export async function libraryRoutes(app: FastifyInstance) {
     }
   });
 
+  app.post("/api/lyrics/annotations", async (req, reply) => {
+    const { lines, pronunciation = "none", translation = "" } = (req.body ?? {}) as {
+      lines?: unknown;
+      pronunciation?: unknown;
+      translation?: unknown;
+    };
+    const mode = pronunciationModes.find(option => option === pronunciation);
+    const language = translationLanguages.find(option => option === translation);
+    if (mode === undefined || language === undefined || !Array.isArray(lines) || lines.length > 256 ||
+      !lines.every(line => line && typeof line.text === "string" && line.text.length <= 1000 &&
+        (line.startTime === undefined || Number.isSafeInteger(line.startTime)) &&
+        (line.endTime === undefined || Number.isSafeInteger(line.endTime)))) {
+      return reply.code(400).send({ error: "invalid lyrics annotation request" });
+    }
+    return annotateLyrics(lines, mode, language);
+  });
+
   app.get("/api/tracks/:id/lyrics", async (req, reply) => {
     const id = Number((req.params as { id: string }).id);
     if (!Number.isSafeInteger(id) || id < 1) {
@@ -128,10 +146,11 @@ export async function libraryRoutes(app: FastifyInstance) {
       where: { id },
       include: {
         album: { select: { name: true } },
-        lyrics: { select: { synced: true, text: true, lyricsfile: true, source: true } },
+        lyrics: { select: { synced: true, text: true, lyricsfile: true, source: true, disabled: true } },
       },
     });
     if (!track) return reply.code(404).send({ error: "not found" });
+    if (track.lyrics?.disabled) return { synced: null, plain: null, disabled: true };
     if (track.lyrics) {
       const { synced, text, lyricsfile, source } = track.lyrics;
       return {
@@ -196,7 +215,7 @@ export async function libraryRoutes(app: FastifyInstance) {
       await prisma.trackLyrics.upsert({
         where: { trackId: id },
         create: { trackId: id, text, synced, lyricsfile, source },
-        update: { text, synced, lyricsfile, source },
+        update: { text, synced, lyricsfile, source, disabled: false },
       });
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2003") {
@@ -205,6 +224,36 @@ export async function libraryRoutes(app: FastifyInstance) {
       throw error;
     }
     return { synced: synced ? text : null, plain: synced ? null : text, lyricsfile, source };
+  });
+
+  app.delete("/api/tracks/:id/lyrics", async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    if (!Number.isSafeInteger(id) || id < 1) {
+      return reply.code(400).send({ error: "invalid track id" });
+    }
+    const disabled = { text: "", synced: false, lyricsfile: null, source: null, disabled: true };
+    try {
+      await prisma.trackLyrics.upsert({
+        where: { trackId: id },
+        create: { trackId: id, ...disabled },
+        update: disabled,
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2003") {
+        return reply.code(404).send({ error: "not found" });
+      }
+      throw error;
+    }
+    return reply.code(204).send();
+  });
+
+  app.post("/api/tracks/:id/lyrics/restore", async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    if (!Number.isSafeInteger(id) || id < 1) {
+      return reply.code(400).send({ error: "invalid track id" });
+    }
+    await prisma.trackLyrics.deleteMany({ where: { trackId: id, disabled: true } });
+    return reply.code(204).send();
   });
 
   // Cover art as WebP (smaller than the stored JPEG/PNG). An optional ?size=

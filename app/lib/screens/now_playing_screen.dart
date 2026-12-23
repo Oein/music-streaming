@@ -59,14 +59,17 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   // header fades away (landscape only) and the mouse cursor is hidden.
   bool _uiActive = true;
   Timer? _idleTimer;
+  Timer? _lyricsIdleTimer;
+  ({int? trackId, int seconds})? _lyricsIdle;
   int? _lyricsTrackId;
   int _lyricsRequest = 0;
-  bool _showLyrics = true;
+  bool? _lyricsVisibility;
   bool _lyricsFailed = false;
-  int? _savingLyricsFor;
+  ({int trackId, String label})? _lyricsEdit;
   bool _restoreBrowserMenu = false;
   List<LyricLine>? _lyrics;
   LyricsSource? _lyricsSource;
+  bool _lyricsDisabled = false;
   ({int trackId, int offsetMs})? _lyricsTimingPreview;
 
   Future<void> _loadLyrics(ApiClient api, int? trackId) async {
@@ -74,11 +77,13 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     if (trackId == null) return;
     List<LyricLine> lines;
     LyricsSource? source;
+    var disabled = false;
     var failed = false;
     try {
       final data =
           await api.lyrics(trackId).timeout(const Duration(seconds: 10));
       source = data.source;
+      disabled = data.disabled;
       lines = parseLyrics(
           synced: data.synced, plain: data.plain, lyricsfile: data.lyricsfile);
     } catch (_) {
@@ -90,6 +95,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     setState(() {
       _lyrics = lines;
       _lyricsSource = source;
+      _lyricsDisabled = disabled;
       _lyricsFailed = failed;
     });
   }
@@ -99,13 +105,17 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
       _lyrics?.any((line) => line.text.isNotEmpty && line.position != null) ??
       false;
 
-  void _toggleLyrics() => setState(() => _showLyrics = !_showLyrics);
+  bool get _showLyrics =>
+      _lyricsVisibility ?? context.read<SettingsService>().showLyricsByDefault;
+
+  void _toggleLyrics() => setState(() => _lyricsVisibility = !_showLyrics);
 
   void _refreshLyrics(ApiClient api, Track track) {
     if (_lyricsTrackId != track.id) return;
     setState(() {
       _lyrics = null;
       _lyricsSource = null;
+      _lyricsDisabled = false;
       _lyricsFailed = false;
     });
     unawaited(_loadLyrics(api, track.id));
@@ -117,7 +127,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     final settings = context.read<SettingsService>();
     final server = api.baseUrl;
     final initial = settings.lyricsOffsetMs(server, track.id);
-    setState(() => _showLyrics = true);
+    setState(() => _lyricsVisibility = true);
     final offsetMs = await showLyricsTimingSheet(
       context,
       initialOffsetMs: initial,
@@ -135,16 +145,18 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   }
 
   Future<void> _showLyricsMenu(ApiClient api, Track track) async {
-    final saving = _savingLyricsFor != null;
-    final status = saving
-        ? 'Saving lyrics…'
-        : _lyricsFailed
-            ? 'Could not load lyrics'
-            : _lyrics == null
-                ? 'Looking up lyrics…'
-                : _hasLyrics
-                    ? 'Lyrics'
-                    : 'No lyrics available';
+    final busy = _lyricsEdit != null;
+    final disabled = _lyricsDisabled;
+    final status = _lyricsEdit?.label ??
+        (disabled
+            ? 'Lyrics removed'
+            : _lyricsFailed
+                ? 'Could not load lyrics'
+                : _lyrics == null
+                    ? 'Looking up lyrics…'
+                    : _hasLyrics
+                        ? 'Lyrics'
+                        : 'No lyrics available');
     await showAppSheet<void>(
       context,
       header: ListTile(title: Text(status), subtitle: Text(track.title)),
@@ -171,8 +183,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
         ListTile(
           leading: const Icon(Icons.upload_file),
           title: const Text('Import LRC file'),
-          enabled: !saving,
-          onTap: saving
+          enabled: !busy,
+          onTap: busy
               ? null
               : () {
                   Navigator.pop(sheetContext);
@@ -182,14 +194,31 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
         ListTile(
           leading: const Icon(Icons.manage_search),
           title: const Text('Find lyrics online'),
-          enabled: !saving,
-          onTap: saving
+          enabled: !busy,
+          onTap: busy
               ? null
               : () {
                   Navigator.pop(sheetContext);
                   unawaited(_matchLyrics(api, track));
                 },
         ),
+        if (_hasLyrics || disabled)
+          ListTile(
+            leading: Icon(disabled ? Icons.refresh : Icons.delete_outline),
+            title:
+                Text(disabled ? 'Restore automatic lyrics' : 'Delete lyrics'),
+            enabled: !busy,
+            onTap: busy
+                ? null
+                : () {
+                    Navigator.pop(sheetContext);
+                    if (disabled) {
+                      unawaited(_restoreLyrics(api, track));
+                    } else {
+                      unawaited(_deleteLyrics(api, track));
+                    }
+                  },
+          ),
         if (_lyricsFailed)
           ListTile(
             leading: const Icon(Icons.refresh),
@@ -241,31 +270,96 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   }
 
   Future<void> _saveLyrics(ApiClient api, Track track,
-      {String? lrc, int? lrclibId}) async {
-    if (_savingLyricsFor != null) return;
-    setState(() => _savingLyricsFor = track.id);
+          {String? lrc, int? lrclibId}) =>
+      _editLyrics(
+        track,
+        label: 'Saving lyrics…',
+        request: () => api.saveLyrics(track.id, lrc: lrc, lrclibId: lrclibId),
+        success: 'Lyrics saved for ${track.title}.',
+        failure: 'Could not save lyrics for ${track.title}.',
+      );
+
+  Future<void> _deleteLyrics(ApiClient api, Track track) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Delete lyrics?'),
+        content: Text(
+            'Remove lyrics for ${track.title} and stop automatic lookup for this track.'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dialog),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(dialog, true),
+              child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    await _editLyrics(
+      track,
+      label: 'Deleting lyrics…',
+      request: () async {
+        await api.deleteLyrics(track.id);
+        return (
+          synced: null,
+          plain: null,
+          lyricsfile: null,
+          source: null,
+          disabled: true
+        );
+      },
+      success: 'Lyrics deleted for ${track.title}.',
+      failure: 'Could not delete lyrics for ${track.title}.',
+    );
+  }
+
+  Future<void> _restoreLyrics(ApiClient api, Track track) => _editLyrics(
+        track,
+        label: 'Restoring automatic lyrics…',
+        request: () async {
+          await api.restoreAutomaticLyrics(track.id);
+          return null;
+        },
+        success: 'Automatic lyrics enabled for ${track.title}.',
+        failure: 'Could not restore automatic lyrics for ${track.title}.',
+      );
+
+  Future<void> _editLyrics(
+    Track track, {
+    required String label,
+    required Future<LyricsData?> Function() request,
+    required String success,
+    required String failure,
+  }) async {
+    if (_lyricsEdit != null) return;
+    setState(() => _lyricsEdit = (trackId: track.id, label: label));
     try {
-      final data = await api
-          .saveLyrics(track.id, lrc: lrc, lrclibId: lrclibId)
-          .timeout(const Duration(seconds: 12));
+      final data = await request().timeout(const Duration(seconds: 12));
       if (!mounted) return;
       if (_lyricsTrackId == track.id) {
-        _lyricsRequest++;
-        setState(() {
-          _lyrics = parseLyrics(
-              synced: data.synced,
-              plain: data.plain,
-              lyricsfile: data.lyricsfile);
-          _lyricsSource = data.source;
-          _lyricsFailed = false;
-          _showLyrics = true;
-        });
+        if (data == null) {
+          _refreshLyrics(context.read<ApiClient>(), track);
+        } else {
+          _lyricsRequest++;
+          setState(() {
+            _lyrics = parseLyrics(
+                synced: data.synced,
+                plain: data.plain,
+                lyricsfile: data.lyricsfile);
+            _lyricsSource = data.source;
+            _lyricsDisabled = data.disabled;
+            _lyricsFailed = false;
+            _lyricsVisibility = true;
+          });
+        }
       }
-      _lyricsMessage('Lyrics saved for ${track.title}.');
+      _lyricsMessage(success);
     } catch (_) {
-      _lyricsMessage('Could not save lyrics for ${track.title}.');
+      _lyricsMessage(failure);
     } finally {
-      if (mounted) setState(() => _savingLyricsFor = null);
+      if (mounted) setState(() => _lyricsEdit = null);
     }
   }
 
@@ -293,6 +387,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   @override
   void dispose() {
     _idleTimer?.cancel();
+    _lyricsIdleTimer?.cancel();
     if (_restoreBrowserMenu) unawaited(BrowserContextMenu.enableContextMenu());
     // Restore the app's normal edge-to-edge chrome on the way out.
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -310,6 +405,18 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   void _onActivity() {
     if (!_uiActive) setState(() => _uiActive = true);
     _armIdleTimer();
+    _armLyricsIdleTimer();
+  }
+
+  void _armLyricsIdleTimer() {
+    _lyricsIdleTimer?.cancel();
+    final seconds = _lyricsIdle?.seconds ?? 0;
+    if (seconds == 0) return;
+    _lyricsIdleTimer = Timer(Duration(seconds: seconds), () {
+      if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+        setState(() => _lyricsVisibility = true);
+      }
+    });
   }
 
   @override
@@ -323,6 +430,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
       _lyricsTrackId = track?.id;
       _lyrics = null;
       _lyricsSource = null;
+      _lyricsDisabled = false;
       _lyricsFailed = false;
       unawaited(_loadLyrics(api, track?.id));
     }
@@ -334,9 +442,26 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
     final offsetMs = preview != null && preview.trackId == track?.id
         ? preview.offsetMs
         : savedOffsetMs;
-    final lyricsVisible = _showLyrics && _hasLyrics;
+    final viewing = context.select<SettingsService, ({bool show, int delay})>(
+      (settings) => (
+        show: settings.showLyricsByDefault,
+        delay: settings.lyricsFullscreenDelay
+      ),
+    );
+    final lyricsVisible = (_lyricsVisibility ?? viewing.show) && _hasLyrics;
+    final canOpenLyrics = _hasLyrics &&
+        !lyricsVisible &&
+        player.isPlaying &&
+        ModalRoute.isCurrentOf(context) == true;
+    final idle =
+        (trackId: track?.id, seconds: canOpenLyrics ? viewing.delay : 0);
+    if (_lyricsIdle != idle) {
+      _lyricsIdle = idle;
+      _armLyricsIdleTimer();
+    }
     final waiting = !_lyricsFailed && _lyrics == null;
-    final saving = _savingLyricsFor == track?.id && track != null;
+    final edit = _lyricsEdit;
+    final saving = edit != null && edit.trackId == track?.id;
 
     final size = MediaQuery.of(context).size;
     // System insets (landscape notch / cutout, home indicator, status bar).
@@ -397,6 +522,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                               source: _lyricsSource,
                               offsetMs: offsetMs,
                               split: splitLyrics,
+                              centerY: size.height / 2 - safe.top,
                               onCoverTap: _toggleLyrics,
                               onLyricsMenu: () => _showLyricsMenu(api, track),
                             );
@@ -485,16 +611,18 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                                 child: Tooltip(
                                   triggerMode: TooltipTriggerMode.manual,
                                   message: saving
-                                      ? 'Saving lyrics…'
+                                      ? edit.label
                                       : waiting
                                           ? 'Looking up lyrics…'
                                           : _lyricsFailed
                                               ? 'Could not load lyrics'
-                                              : !_hasLyrics
-                                                  ? 'No lyrics available'
-                                                  : lyricsVisible
-                                                      ? 'Hide lyrics'
-                                                      : 'Show lyrics',
+                                              : _lyricsDisabled
+                                                  ? 'Lyrics removed'
+                                                  : !_hasLyrics
+                                                      ? 'No lyrics available'
+                                                      : lyricsVisible
+                                                          ? 'Hide lyrics'
+                                                          : 'Show lyrics',
                                   child: IconButton(
                                     onPressed: saving || waiting
                                         ? null
@@ -613,6 +741,7 @@ class _LyricsLayout extends StatelessWidget {
     required this.source,
     required this.offsetMs,
     required this.split,
+    required this.centerY,
     required this.onCoverTap,
     required this.onLyricsMenu,
   });
@@ -623,20 +752,46 @@ class _LyricsLayout extends StatelessWidget {
   final LyricsSource? source;
   final int offsetMs;
   final bool split;
+  final double centerY;
   final VoidCallback onCoverTap;
   final VoidCallback onLyricsMenu;
 
   @override
   Widget build(BuildContext context) {
+    final presentation = context.select<
+        SettingsService,
+        ({
+          double fontScale,
+          int contextLines,
+          bool estimate,
+          String pronunciation,
+          String translation
+        })>(
+      (settings) => (
+        fontScale: settings.lyricsFontScale,
+        contextLines: settings.lyricsContextLines,
+        estimate: settings.estimateLyricTiming,
+        pronunciation: settings.lyricsPronunciation,
+        translation: settings.lyricsTranslation
+      ),
+    );
     return LayoutBuilder(builder: (context, constraints) {
       final width = constraints.maxWidth;
       final height = constraints.maxHeight;
+      const headerSpace = 48.0;
       final lyrics = LyricsView(
         key: ObjectKey(lines),
         lines: lines,
         source: source,
         offsetMs: offsetMs,
         onMenu: onLyricsMenu,
+        api: api,
+        fontScale: presentation.fontScale,
+        centerY: centerY - headerSpace,
+        contextLines: presentation.contextLines,
+        estimateTiming: presentation.estimate,
+        pronunciation: presentation.pronunciation,
+        translation: presentation.translation,
       );
       if (split) {
         final inset = (width * 0.025).clamp(16.0, 40.0);
@@ -653,7 +808,7 @@ class _LyricsLayout extends StatelessWidget {
             ),
             Expanded(
               child: Padding(
-                padding: EdgeInsets.fromLTRB(inset, 48, inset, 16),
+                padding: EdgeInsets.fromLTRB(inset, headerSpace, inset, 16),
                 child: lyrics,
               ),
             ),
@@ -664,7 +819,8 @@ class _LyricsLayout extends StatelessWidget {
       final wide = width >= 700 || (width >= 480 && width > height * 1.25);
       final padding = (width * 0.045).clamp(12.0, wide ? 56.0 : 28.0);
       return Padding(
-        padding: EdgeInsets.fromLTRB(padding, 48, padding, wide ? 16 : 10),
+        padding:
+            EdgeInsets.fromLTRB(padding, headerSpace, padding, wide ? 16 : 10),
         child: Flex(
           direction: wide ? Axis.horizontal : Axis.vertical,
           children: [

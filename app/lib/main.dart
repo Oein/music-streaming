@@ -15,6 +15,7 @@ import 'favorites/favorites_service.dart';
 import 'settings/settings_service.dart';
 import 'screens/login_screen.dart';
 import 'screens/home_screen.dart';
+import 'screens/settings_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -113,11 +114,25 @@ class MusicApp extends StatefulWidget {
 }
 
 class _MusicAppState extends State<MusicApp> {
+  static const _settingsChannel = MethodChannel('musicplayer/settings');
+  final _navigator = GlobalKey<NavigatorState>();
   bool _wasLoggedIn = false;
+
+  bool get _isMacApp =>
+      !kIsWeb && defaultTargetPlatform == TargetPlatform.macOS;
 
   @override
   void initState() {
     super.initState();
+    if (_isMacApp) {
+      _settingsChannel.setMethodCallHandler((call) async {
+        if (call.method != 'openSettings') throw MissingPluginException();
+        final navigator = _navigator.currentState;
+        if (mounted && navigator != null) {
+          SettingsScreen.open(navigator);
+        }
+      });
+    }
     // Android 13+ needs the POST_NOTIFICATIONS runtime permission for the media
     // playback notification/controls to be visible. Ask once after first frame.
     WidgetsBinding.instance.addPostFrameCallback((_) async {
@@ -130,8 +145,15 @@ class _MusicAppState extends State<MusicApp> {
   }
 
   @override
+  void dispose() {
+    if (_isMacApp) _settingsChannel.setMethodCallHandler(null);
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
     return MaterialApp(
+      navigatorKey: _navigator,
       title: 'Music',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(

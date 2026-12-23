@@ -7,6 +7,7 @@ export const config = {
   // (see index.ts); set these to mount points when running in a container.
   webDir: process.env.WEB_DIR ?? "",
   downloadsDir: process.env.DOWNLOADS_DIR ?? "",
+  googleTranslateApiKey: process.env.GOOGLE_TRANSLATE_API_KEY?.trim() ?? "",
 };
 
 // Audio file extensions we index. Extend as needed.

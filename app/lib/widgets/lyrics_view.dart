@@ -1,16 +1,18 @@
+import 'dart:async';
+import 'dart:math' as math;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:provider/provider.dart';
 
+import '../api/api_client.dart';
 import '../models/lyrics.dart';
 import '../player/player_service.dart';
 
 import '../models/toss_panel_lyrics_motion.dart';
 import 'karaoke_line.dart';
 
-const _anchor = TossPanelLyricsMotion.activeLineAnchor;
 const _motion = TossPanelLyricsMotion.centeringDuration;
 const _easing = TossPanelLyricsMotion.centeringEasing;
 
@@ -21,12 +23,27 @@ class LyricsView extends StatefulWidget {
     this.source,
     this.offsetMs = 0,
     this.onMenu,
+    this.api,
+    this.fontScale = 1,
+    this.centerY,
+    this.contextLines = -1,
+    this.estimateTiming = false,
+    this.pronunciation = 'none',
+    this.translation = '',
   });
 
   final List<LyricLine> lines;
   final LyricsSource? source;
   final int offsetMs;
   final VoidCallback? onMenu;
+  final ApiClient? api;
+  final double fontScale;
+  // The screen midpoint expressed in this viewport's coordinates.
+  final double? centerY;
+  final int contextLines;
+  final bool estimateTiming;
+  final String pronunciation;
+  final String translation;
 
   @override
   State<LyricsView> createState() => _LyricsViewState();
@@ -41,6 +58,8 @@ class _LyricsViewState extends State<LyricsView>
   late final _startTimes =
       _lines.map((line) => line.position!.inMilliseconds).toList();
   late final _rows = List.generate(_lines.length, (_) => GlobalKey());
+  late final _seekTargets = List.generate(_lines.length, (_) => GlobalKey());
+  late final _mainText = List.generate(_lines.length, (_) => <GlobalKey>[]);
   late final _gapStarts = _findGapStarts();
   bool _following = true;
   int? _shownGap;
@@ -48,6 +67,53 @@ class _LyricsViewState extends State<LyricsView>
   Size? _previousSize;
   double _target = 0;
   int _snap = 0;
+  int _readingRequest = 0;
+  int _translationRequest = 0;
+  Map<LyricLine, LyricAnnotation> _readings = {};
+  Map<LyricLine, LyricAnnotation> _translations = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshReadings();
+    _refreshTranslations();
+  }
+
+  void _refreshReadings() {
+    final request = ++_readingRequest;
+    _readings = {};
+    final api = widget.api;
+    if (api == null ||
+        _lines.isEmpty ||
+        (widget.pronunciation == 'none' && !widget.estimateTiming)) return;
+    unawaited(api
+        .annotateLyrics(widget.lines,
+            pronunciation: widget.pronunciation,
+            estimate: widget.estimateTiming)
+        .then((result) {
+      if (!mounted || request != _readingRequest) return;
+      setState(() {
+        _readings = result;
+        _previousSize = null;
+      });
+    }).catchError((Object _) {}));
+  }
+
+  void _refreshTranslations() {
+    final request = ++_translationRequest;
+    _translations = {};
+    final api = widget.api;
+    if (api == null || _lines.isEmpty || widget.translation.isEmpty) return;
+    unawaited(api
+        .annotateLyrics(_lines, translation: widget.translation)
+        .then((result) {
+      if (!mounted || request != _translationRequest) return;
+      setState(() {
+        _translations = result;
+        _previousSize = null;
+      });
+    }).catchError((Object _) {}));
+  }
 
   List<int> _findGapStarts() {
     // LRC supplies starts. A timestamped empty line can mark the end of
@@ -74,6 +140,19 @@ class _LyricsViewState extends State<LyricsView>
       _previousCue = null;
       _previousSize = null;
     }
+    if (oldWidget.fontScale != widget.fontScale ||
+        oldWidget.centerY != widget.centerY) {
+      _previousSize = null;
+    }
+    if (oldWidget.pronunciation != widget.pronunciation ||
+        oldWidget.estimateTiming != widget.estimateTiming) {
+      _previousSize = null;
+      _refreshReadings();
+    }
+    if (oldWidget.translation != widget.translation) {
+      _previousSize = null;
+      _refreshTranslations();
+    }
   }
 
   int _gapStart(int index) => index == 0 ? -widget.offsetMs : _gapStarts[index];
@@ -99,35 +178,81 @@ class _LyricsViewState extends State<LyricsView>
     return (index: beforeFirstLine ? -1 : base, gap: null);
   }
 
+  Widget _measureText(int index, int part, Widget text) {
+    final keys = _mainText[index];
+    if (part == keys.length) keys.add(GlobalKey());
+    return KeyedSubtree(key: keys[part], child: text);
+  }
+
+  ({double top, double height}) _mainTextBounds(int index, RenderBox row) {
+    final container = _seekTargets[index].currentContext?.findRenderObject();
+    if (container is! RenderBox || !container.hasSize) {
+      return (top: 0, height: row.size.height);
+    }
+    // Measure the original text inside the row, excluding readings and
+    // translations as well as the scroll and stagger transforms.
+    double? top;
+    var bottom = 0.0;
+    for (final key in _mainText[index]) {
+      final text = key.currentContext?.findRenderObject();
+      if (text is! RenderBox || !text.hasSize) continue;
+      final y = text.localToGlobal(Offset.zero, ancestor: container).dy;
+      top = top == null ? y : math.min(top, y);
+      bottom = math.max(bottom, y + text.size.height);
+    }
+    return top == null
+        ? (top: 0, height: container.size.height)
+        : (top: top, height: bottom - top);
+  }
+
   void _moveToCue(
     ({int index, int? gap}) cue, {
     required bool animate,
+    required bool reduceMotion,
+    required double scale,
+    required double centerY,
   }) {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !_following || !_scroll.hasClients || _previousCue != cue)
         return;
       final anchorIndex = cue.index < 0 ? 0 : cue.index;
       final object = _rows[anchorIndex].currentContext?.findRenderObject();
-      if (object == null) return;
+      if (object is! RenderBox || !object.hasSize) return;
       final viewport = RenderAbstractViewport.of(object);
       final top = viewport.getOffsetToReveal(object, 0).offset;
-      final target = (top - _scroll.position.viewportDimension * _anchor)
+      final viewportHeight = _scroll.position.viewportDimension;
+      final focus = cue.gap == null
+          ? _mainTextBounds(anchorIndex, object)
+          : (
+              top: 0.0,
+              height: TossPanelLyricsMotion.interludeRowHeight * scale
+            );
+      // Keep the start readable if a wrapped line is taller than the viewport.
+      final minimumInset = (viewportHeight * 0.1).clamp(0.0, 24.0);
+      final maximumInset =
+          math.max(minimumInset, viewportHeight - minimumInset - focus.height);
+      final inset =
+          (centerY - focus.height / 2).clamp(minimumInset, maximumInset);
+      final target = (top + focus.top - inset)
           .clamp(0.0, _scroll.position.maxScrollExtent);
       setState(() {
         _target = target;
         if (!animate) _snap++;
         if (cue.gap != null) _shownGap = cue.gap;
       });
-      if (animate) {
+      if (animate || (!reduceMotion && cue.gap != null && _gap.value == 0)) {
         _gap.animateTo(
           cue.gap == null ? 0 : 1,
           duration:
               cue.gap == null ? TossPanelLyricsMotion.interludeClose : _motion,
           curve: cue.gap == null ? TossPanelLyricsMotion.shrinkEasing : _easing,
         );
-        _scroll.animateTo(target, duration: _motion, curve: _easing);
       } else {
         _gap.value = cue.gap == null ? 0 : 1;
+      }
+      if (animate) {
+        _scroll.animateTo(target, duration: _motion, curve: _easing);
+      } else {
         _scroll.jumpTo(target);
       }
     });
@@ -152,6 +277,42 @@ class _LyricsViewState extends State<LyricsView>
         _previousSize = null;
       });
 
+  void _seekToLine(Duration position) {
+    final player = context.read<PlayerService>();
+    final target = position + Duration(milliseconds: widget.offsetMs);
+    final duration = player.duration;
+    player.seek(target.isNegative
+        ? Duration.zero
+        : duration != null && target > duration
+            ? duration
+            : target);
+    if (!_following) _resume();
+  }
+
+  void _seekFromTap(TapUpDetails details) {
+    // Stagger and interlude animations can paint lyrics outside their layout
+    // rows. Check their transformed bounds in reverse paint order.
+    final cue = _cue(context.read<PlayerService>().position);
+    for (var i = _lines.length - 1; i >= 0; i--) {
+      if (!_withinFocus(i, cue.index)) continue;
+      final bounds = _seekTargets[i].currentContext?.findRenderObject();
+      final position = _lines[i].position;
+      if (position != null &&
+          bounds is RenderBox &&
+          bounds.hasSize &&
+          (Offset.zero & bounds.size)
+              .contains(bounds.globalToLocal(details.globalPosition))) {
+        _seekToLine(position);
+        return;
+      }
+    }
+  }
+
+  bool _withinFocus(int index, int active) =>
+      !_following ||
+      widget.contextLines < 0 ||
+      (index - (active < 0 ? 0 : active)).abs() <= widget.contextLines;
+
   @override
   Widget build(BuildContext context) {
     if (_lines.isEmpty) return const SizedBox.shrink();
@@ -172,13 +333,21 @@ class _LyricsViewState extends State<LyricsView>
 
     return LayoutBuilder(builder: (context, constraints) {
       final size = constraints.biggest;
-      if (_following &&
-          synced &&
-          (_previousCue != cue || _previousSize != size)) {
-        final animate = !reduceMotion && _previousSize == size;
+      final layoutChanged = _previousSize != size;
+      final centerY =
+          (widget.centerY ?? size.height / 2).clamp(0.0, size.height);
+      // Toss Panel scales spacing and blur with its canvas, independently
+      // of the lyric font size.
+      final scale = (size.width / 720).clamp(0.32, 0.85);
+      if (_following && synced && (_previousCue != cue || layoutChanged)) {
+        final animate = !reduceMotion && !layoutChanged;
         _previousCue = cue;
         _previousSize = size;
-        _moveToCue(cue, animate: animate);
+        _moveToCue(cue,
+            animate: animate,
+            reduceMotion: reduceMotion,
+            scale: scale,
+            centerY: centerY);
       }
       if (_following && !synced && progress != null) {
         _movePlain(progress, !reduceMotion && _previousSize == size);
@@ -187,10 +356,16 @@ class _LyricsViewState extends State<LyricsView>
       final canFollow = synced || progress != null;
       final showScrollbar = !canFollow || !_following;
       final fontSize = (size.width * 0.102).clamp(25.0, 49.0) *
+          widget.fontScale *
           (synced ? 1 : TossPanelLyricsMotion.unsyncedScale);
-      // Toss Panel scales spacing and blur with its canvas, independently
-      // of the lyric font size.
-      final scale = (size.width / 720).clamp(0.32, 0.85);
+      // Keep the blur kernel inside the viewport even for left-aligned text.
+      final blurGutter = synced
+          ? (3 *
+                  TossPanelLyricsMotion.focusBlurMaxSteps *
+                  TossPanelLyricsMotion.focusBlurStep *
+                  scale)
+              .ceilToDouble()
+          : 0.0;
       Widget moveRow(int index, Widget child) => _LyricMotion(
             key: ValueKey(_snap),
             scroll: _scroll,
@@ -203,7 +378,9 @@ class _LyricsViewState extends State<LyricsView>
             child: _withInterlude(index, scale, child),
           );
 
-      return GestureDetector(
+      final view = GestureDetector(
+        excludeFromSemantics: true,
+        onTapUp: synced ? _seekFromTap : null,
         onSecondaryTap: widget.onMenu,
         onLongPress: widget.onMenu,
         behavior: HitTestBehavior.translucent,
@@ -249,9 +426,11 @@ class _LyricsViewState extends State<LyricsView>
                         .copyWith(scrollbars: false),
                     child: SingleChildScrollView(
                       controller: _scroll,
-                      padding: EdgeInsets.only(
-                        top: size.height * (synced ? _anchor : 0.5),
-                        bottom: size.height * (synced ? 1 - _anchor : 0.25),
+                      padding: EdgeInsets.fromLTRB(
+                        blurGutter,
+                        synced ? centerY : size.height * 0.5,
+                        blurGutter,
+                        synced ? size.height - centerY : size.height * 0.25,
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -270,7 +449,7 @@ class _LyricsViewState extends State<LyricsView>
                                   fontSize,
                                   scale,
                                   synced,
-                                  reduceMotion,
+                                  reduceMotion || layoutChanged,
                                 ),
                               ),
                             ),
@@ -307,6 +486,7 @@ class _LyricsViewState extends State<LyricsView>
           ],
         ),
       );
+      return Semantics(onLongPress: widget.onMenu, child: view);
     });
   }
 
@@ -368,59 +548,153 @@ class _LyricsViewState extends State<LyricsView>
             ? Colors.white
                 .withValues(alpha: TossPanelLyricsMotion.pastLineAlpha)
             : const Color(0x73FFFFFF);
-    final position = _lines[index].position;
+    final line = _lines[index];
+    final position = line.position;
+    final nextLineMs =
+        index + 1 < _lines.length && synced ? _startTimes[index + 1] : null;
+    final reading = _readings[line];
+    final translation = _translations[line]?.translation;
+    final segments = line.segments.isNotEmpty
+        ? line.segments
+        : reading?.segments ?? const <LyricSegment>[];
+    final karaoke = active && _following && segments.isNotEmpty;
+    final readings = reading?.readings ?? const <LyricReading>[];
     final sigma = synced &&
             _following &&
             (index - cue.index).abs() <= TossPanelLyricsMotion.renderWindow
         ? distance * TossPanelLyricsMotion.focusBlurStep * scale
         : 0.0;
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: position == null
-          ? null
-          : () {
-              final player = context.read<PlayerService>();
-              final target = position + Duration(milliseconds: widget.offsetMs);
-              final duration = player.duration;
-              player.seek(target.isNegative
-                  ? Duration.zero
-                  : duration != null && target > duration
-                      ? duration
-                      : target);
-              if (!_following) _resume();
-            },
-      child: TweenAnimationBuilder<double>(
-        tween: Tween(end: sigma),
-        duration: reduceMotion || !_following ? Duration.zero : _motion,
+    final text = TweenAnimationBuilder<double>(
+      tween: Tween(end: sigma),
+      duration: reduceMotion || !_following ? Duration.zero : _motion,
+      curve: _easing,
+      child: AnimatedDefaultTextStyle(
+        duration: reduceMotion ? Duration.zero : _motion,
         curve: _easing,
-        child: AnimatedDefaultTextStyle(
-          duration: reduceMotion ? Duration.zero : _motion,
-          curve: _easing,
-          style: TextStyle(
-            fontFamily: 'Pretendard',
-            fontSize: fontSize,
-            fontWeight: FontWeight.w700,
-            height: 70 / 54,
-            letterSpacing: -0.8 * fontSize / 54,
-            color: _following ? color : Colors.white,
-          ),
-          child: active && _following && _lines[index].segments.isNotEmpty
-              ? KaraokeLine(
-                  line: _lines[index],
-                  nextLineMs:
-                      index + 1 < _lines.length ? _startTimes[index + 1] : null,
-                  scale: scale,
-                  offsetMs: widget.offsetMs,
-                )
-              : Text(_lines[index].text),
+        style: TextStyle(
+          fontFamily: 'Pretendard',
+          fontSize: fontSize,
+          fontWeight: FontWeight.w700,
+          height: 70 / 54,
+          letterSpacing: -0.8 * fontSize / 54,
+          color: _following ? color : Colors.white,
         ),
-        builder: (context, blur, child) => ImageFiltered(
-          enabled: blur > 0.05,
-          imageFilter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
-          child: child,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (readings.isEmpty)
+              _measureText(
+                  index,
+                  0,
+                  karaoke
+                      ? KaraokeLine(
+                          line: LyricLine(
+                              line.text, position, line.endMs, segments),
+                          nextLineMs: nextLineMs,
+                          scale: scale,
+                          offsetMs: widget.offsetMs,
+                        )
+                      : Text(line.text))
+            else
+              _readingLine(index, line, readings, karaoke ? segments : const [],
+                  fontSize, scale, nextLineMs),
+            if (reading?.pronunciation case final String pronunciation
+                when pronunciation.isNotEmpty)
+              Text(pronunciation, style: TextStyle(fontSize: fontSize * 0.48)),
+            if (translation != null && translation.isNotEmpty)
+              Text(translation,
+                  style: TextStyle(
+                      fontSize: fontSize * 0.48, fontWeight: FontWeight.w500)),
+          ],
         ),
       ),
+      builder: (context, blur, child) => ImageFiltered(
+        enabled: blur > 0.05,
+        imageFilter: ui.ImageFilter.blur(sigmaX: blur, sigmaY: blur),
+        child: child,
+      ),
     );
+    if (position == null) return text;
+    final tappable = Semantics(
+      key: _seekTargets[index],
+      button: true,
+      onTap: () => _seekToLine(position),
+      child: MouseRegion(cursor: SystemMouseCursors.click, child: text),
+    );
+    if (widget.contextLines < 0) return tappable;
+    final visible = _withinFocus(index, cue.index);
+    return IgnorePointer(
+      ignoring: !visible,
+      child: AnimatedOpacity(
+        opacity: visible ? 1 : 0,
+        duration:
+            reduceMotion ? Duration.zero : const Duration(milliseconds: 180),
+        child: tappable,
+      ),
+    );
+  }
+
+  Widget _readingLine(
+      int index,
+      LyricLine line,
+      List<LyricReading> readings,
+      List<LyricSegment> segments,
+      double fontSize,
+      double scale,
+      int? nextLineMs) {
+    final rubyAbove = widget.pronunciation == 'furigana';
+    final parts = <Widget>[];
+    final subtitle = TextStyle(fontSize: fontSize * (rubyAbove ? 0.42 : 0.48));
+    var cursor = 0;
+    for (final reading in readings) {
+      final end = cursor + reading.base.length;
+      final timed = _readingSegments(line, segments, cursor, end, nextLineMs);
+      final base = timed.isEmpty
+          ? Text(reading.base)
+          : KaraokeLine(
+              line: LyricLine(reading.base, line.position, line.endMs, timed),
+              nextLineMs: nextLineMs,
+              scale: scale,
+              offsetMs: widget.offsetMs,
+            );
+      final annotation = reading.text.isEmpty
+          ? SizedBox(height: subtitle.fontSize! * 1.3)
+          : Text(reading.text, style: subtitle, textAlign: TextAlign.center);
+      parts.add(Column(mainAxisSize: MainAxisSize.min, children: [
+        if (rubyAbove) annotation,
+        _measureText(index, parts.length, base),
+        if (!rubyAbove) annotation,
+      ]));
+      cursor = end;
+    }
+    return Wrap(children: parts);
+  }
+
+  List<LyricSegment> _readingSegments(LyricLine line,
+      List<LyricSegment> segments, int start, int end, int? nextLineMs) {
+    final result = <LyricSegment>[];
+    for (var i = 0; i < segments.length; i++) {
+      final segment = segments[i];
+      if (segment.end <= start || segment.start >= end) continue;
+      final from = segment.start.clamp(start, end);
+      final to = segment.end.clamp(start, end);
+      final stop = segment.endMs ??
+          (i + 1 < segments.length ? segments[i + 1].startMs : null) ??
+          line.endMs ??
+          nextLineMs ??
+          segment.startMs;
+      final chars =
+          line.text.substring(segment.start, segment.end).characters.length;
+      int at(int letter) =>
+          segment.startMs +
+          ((stop - segment.startMs) *
+                  line.text.substring(segment.start, letter).characters.length /
+                  chars)
+              .round();
+      result.add(LyricSegment(from - start, to - start, at(from), at(to)));
+    }
+    return result;
   }
 }
 
@@ -452,10 +726,14 @@ class _InterludeDots extends StatelessWidget {
       builder: (context, _) {
         final open = openness.value;
         if (open == 0) return const SizedBox.shrink();
+        final rowHeight =
+            TossPanelLyricsMotion.interludeRowHeight * scale * open;
+        final cell = TossPanelLyricsMotion.dotCell * scale;
+        final canvasScale = (rowHeight / cell).clamp(0.0, 1.0);
         return Semantics(
           label: 'Instrumental break',
           child: SizedBox(
-            height: TossPanelLyricsMotion.interludeRowHeight * scale * open,
+            height: rowHeight,
             child: Row(
               children: [
                 for (var index = 0; index < 3; index++) ...[
@@ -463,13 +741,15 @@ class _InterludeDots extends StatelessWidget {
                     SizedBox(
                         width: TossPanelLyricsMotion.dotGap * scale * open),
                   SizedBox(
-                    width: TossPanelLyricsMotion.dotCell * scale,
+                    width: cell,
                     child: Center(
                       child: Builder(builder: (context) {
                         final dot =
                             TossPanelLyricsMotion.dot(index, progress, open);
-                        final diameter =
-                            TossPanelLyricsMotion.dotSize * scale * dot.scale;
+                        final diameter = TossPanelLyricsMotion.dotSize *
+                            scale *
+                            canvasScale *
+                            dot.scale;
                         return DecoratedBox(
                           decoration: BoxDecoration(
                             shape: BoxShape.circle,

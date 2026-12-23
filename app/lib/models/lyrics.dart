@@ -19,11 +19,45 @@ class LyricSegment {
   final int? endMs;
 }
 
+typedef LyricReading = ({String base, String text});
+
+class LyricAnnotation {
+  LyricAnnotation.fromJson(Map<String, dynamic> json, String original)
+      : pronunciation = json['pronunciation'] as String?,
+        translation = json['translation'] as String?,
+        readings = [
+          for (final part in json['readings'] as List? ?? const [])
+            (base: part['base'] as String, text: part['text'] as String),
+        ],
+        segments = _annotationSegments(json['syllables'] as List?, original);
+
+  final String? pronunciation;
+  final String? translation;
+  final List<LyricReading> readings;
+  final List<LyricSegment> segments;
+
+  static List<LyricSegment> _annotationSegments(List? units, String original) {
+    if (units == null) return const [];
+    final segments = <LyricSegment>[];
+    var cursor = 0;
+    for (final unit in units) {
+      final text = unit['text'] as String;
+      if (!original.startsWith(text, cursor)) return const [];
+      final end = cursor + text.length;
+      segments.add(LyricSegment(
+          cursor, end, unit['startTime'] as int, unit['endTime'] as int));
+      cursor = end;
+    }
+    return cursor == original.length ? segments : const [];
+  }
+}
+
 typedef LyricsData = ({
   String? synced,
   String? plain,
   String? lyricsfile,
   LyricsSource? source,
+  bool disabled,
 });
 
 enum LyricsSource {

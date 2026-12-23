@@ -19,10 +19,23 @@ class _Api extends ApiClient {
   _Api(this.lrc);
 
   final String? lrc;
+  bool lyricsDisabled = false;
 
   @override
-  Future<LyricsData> lyrics(int trackId) async =>
-      (synced: lrc, plain: null, lyricsfile: null, source: LyricsSource.lrclib);
+  Future<LyricsData> lyrics(int trackId) async => (
+        synced: lyricsDisabled ? null : lrc,
+        plain: null,
+        lyricsfile: null,
+        source: lyricsDisabled ? null : LyricsSource.lrclib,
+        disabled: lyricsDisabled,
+      );
+
+  @override
+  Future<void> deleteLyrics(int trackId) async => lyricsDisabled = true;
+
+  @override
+  Future<void> restoreAutomaticLyrics(int trackId) async =>
+      lyricsDisabled = false;
 
   @override
   Future<List<LyricMatch>> searchLyrics(String query) async => const [
@@ -48,12 +61,15 @@ class _Api extends ApiClient {
       synced: '[00:00.00]Matched lyric',
       plain: null,
       lyricsfile: null,
-      source: LyricsSource.lrclib
+      source: LyricsSource.lrclib,
+      disabled: false,
     );
   }
 }
 
 class _Player extends ChangeNotifier implements PlayerService {
+  _Player({this.isPlaying = false});
+
   @override
   final Track currentTrack = Track(
       id: 1, title: 'Track', artist: 'Artist', format: 'wav', duration: 55);
@@ -66,7 +82,7 @@ class _Player extends ChangeNotifier implements PlayerService {
   @override
   bool get shuffleEnabled => false;
   @override
-  bool get isPlaying => false;
+  final bool isPlaying;
   @override
   bool get isBuffering => false;
   @override
@@ -95,6 +111,7 @@ Future<void> _mount(WidgetTester tester,
     {String? lrc,
     SettingsService? settings,
     TargetPlatform? platform,
+    bool playing = false,
     Size size = const Size(390, 820),
     FakeViewPadding padding = const FakeViewPadding()}) async {
   tester.view.physicalSize = size;
@@ -107,7 +124,8 @@ Future<void> _mount(WidgetTester tester,
   await tester.pumpWidget(MultiProvider(
     providers: [
       ChangeNotifierProvider<ApiClient>(create: (_) => api),
-      ChangeNotifierProvider<PlayerService>(create: (_) => _Player()),
+      ChangeNotifierProvider<PlayerService>(
+          create: (_) => _Player(isPlaying: playing)),
       ChangeNotifierProvider(create: (_) => RemoteService(api)),
       ChangeNotifierProvider(create: (_) => FavoritesService(api)),
       ChangeNotifierProvider(create: (_) => settings ?? SettingsService()),
@@ -132,6 +150,8 @@ void main() {
       final lyricPane = find.byType(LyricsView);
       expect(tester.getRect(cover).right,
           lessThan(tester.getRect(lyricPane).left));
+      expect(tester.getCenter(find.text('A lyric')).dy,
+          closeTo(size.height / 2, 1));
 
       void expectControlsInSafeArea() {
         final elapsed = tester.getRect(find.text('0:01'));
@@ -166,19 +186,20 @@ void main() {
     final duration = find.text('0:55');
     final volume = find.byIcon(Icons.volume_up_rounded);
 
-    void expectSplit(double midpoint) {
+    void expectSplit(double midpoint, double centerY) {
       final art = tester.getRect(cover);
       expect(tester.getRect(elapsed).left, greaterThan(art.right));
       expect(tester.getRect(duration).right, lessThan(midpoint));
       expect(tester.getRect(lyrics).left, greaterThan(midpoint));
       expect(tester.getRect(volume).right, lessThan(art.left));
+      expect(tester.getCenter(find.text('A lyric')).dy, closeTo(centerY, 1));
       expect(tester.takeException(), isNull);
     }
 
-    expectSplit(720);
+    expectSplit(720, 450);
     tester.view.physicalSize = const Size(960, 480);
     await tester.pumpAndSettle();
-    expectSplit(480);
+    expectSplit(480, 240);
 
     final splitCoverWidth = tester.getSize(cover).width;
     await tester.tap(cover);
@@ -193,13 +214,14 @@ void main() {
 
     await tester.tap(fullCover);
     await tester.pumpAndSettle();
-    expectSplit(480);
+    expectSplit(480, 240);
 
     tester.view.physicalSize = const Size(820, 480);
     await tester.pumpAndSettle();
     expect(
         tester.getRect(elapsed).top, greaterThan(tester.getRect(cover).bottom));
     expect(lyrics, findsOneWidget);
+    expect(tester.getCenter(find.text('A lyric')).dy, closeTo(240, 1));
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -254,6 +276,52 @@ void main() {
     await tester.pumpAndSettle();
     expect(viewOffset(), -350);
     expect(settings.lyricsOffsetMs(null, 1), -350);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('deleting lyrics requires confirmation and can restore lookup',
+      (tester) async {
+    await _mount(tester, lrc: '[00:00.00]A lyric');
+    await tester.pumpAndSettle();
+    Future<void> openDelete() async {
+      await tester.longPress(find.byTooltip('Hide lyrics'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete lyrics'));
+      await tester.pumpAndSettle();
+    }
+
+    await openDelete();
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    expect(find.text('A lyric'), findsOneWidget);
+    await openDelete();
+    await tester.tap(find.text('Delete'));
+    await tester.pumpAndSettle();
+    expect(find.text('A lyric'), findsNothing);
+
+    await tester.tap(find.byTooltip('Lyrics removed'));
+    await tester.pumpAndSettle();
+    expect(find.text('Import LRC file'), findsOneWidget);
+    await tester.tap(find.text('Restore automatic lyrics'));
+    await tester.pumpAndSettle();
+    expect(find.text('A lyric'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('lyrics can open automatically after idle playback',
+      (tester) async {
+    final settings = SettingsService()
+      ..showLyricsByDefault = false
+      ..lyricsFullscreenDelay = 10;
+    await _mount(tester,
+        lrc: '[00:00.00]A lyric', settings: settings, playing: true);
+    await tester.pumpAndSettle();
+    expect(find.text('A lyric'), findsNothing);
+    await tester.pump(const Duration(seconds: 9));
+    expect(find.text('A lyric'), findsNothing);
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pumpAndSettle();
+    expect(find.text('A lyric'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
