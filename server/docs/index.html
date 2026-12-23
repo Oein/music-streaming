@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Music API documentation</title>
+  <style>
+    :root { color-scheme: dark; }
+    body { margin: 0; background: #14151a; color: #e6e6e6; font: 16px/1.6 system-ui, sans-serif; }
+    main { max-width: 820px; margin: auto; padding: 24px 20px; }
+    nav { display: flex; flex-wrap: wrap; gap: 8px 20px; }
+    a { color: #a6baff; }
+    h1 { margin: 20px 0 0; }
+    h2 { margin: 30px 0 8px; }
+    pre { overflow: auto; padding: 14px 16px; background: #1d1f27; border: 1px solid #333747; border-radius: 8px; }
+    code { color: #d4deff; }
+    dl { margin-top: 0; }
+    dt { margin-top: 12px; }
+    dd { margin: 2px 0 0; }
+  </style>
+</head>
+<body>
+  <main>
+    <nav aria-label="Related pages">
+      <a href="openapi.json">OpenAPI JSON</a>
+      <a href="/admin/#apiTokensHeading">Manage API tokens</a>
+    </nav>
+    <h1>Music API documentation</h1>
+    <p>Find recordings, read lyrics, and register timed LRC files from a script or AI tool.</p>
+
+    <h2>Authentication</h2>
+    <p>Create a token under <strong>API tokens</strong> in the admin panel and save it in your tool’s secrets as <code>MUSIC_API_TOKEN</code>. Set <code>MUSIC_URL</code> to the server’s HTTPS origin, for example <code>https://music.example.com</code>. Send the token in the <code>Authorization: Bearer</code> header.</p>
+
+    <h2>Find the right recording</h2>
+    <pre><code>curl --fail-with-body --get "$MUSIC_URL/api/tracks" \
+  -H "Authorization: Bearer $MUSIC_API_TOKEN" \
+  --data-urlencode 'q=Song title'</code></pre>
+    <p>Check the title, artist, and duration in seconds. Use the recording’s <code>id</code> in the requests below.</p>
+
+    <h2>Read or upload lyrics</h2>
+    <pre><code>curl --fail-with-body "$MUSIC_URL/api/tracks/123/lyrics" \
+  -H "Authorization: Bearer $MUSIC_API_TOKEN"
+
+curl --fail-with-body -X PUT "$MUSIC_URL/api/tracks/123/lyrics" \
+  -H "Authorization: Bearer $MUSIC_API_TOKEN" \
+  -H 'Content-Type: text/plain; charset=utf-8' \
+  --data-binary @song.lrc</code></pre>
+    <p>Enable <strong>Upload or replace lyrics</strong> on the token for the PUT request. Upload a timed UTF-8 LRC file up to 256 KiB. Uploading replaces the saved lyrics for that recording. JSON with an <code>lrc</code> string also works.</p>
+
+    <h2>Fetch audio for timing</h2>
+    <pre><code>curl --fail-with-body "$MUSIC_URL/api/stream/123" \
+  -H "Authorization: Bearer $MUSIC_API_TOKEN" \
+  --output track.audio</code></pre>
+    <p>Enable <strong>Read audio</strong> on the token. The response’s <code>Content-Type</code> identifies the audio format. For a partial download, send a single <code>Range</code> header such as <code>bytes=0-1023</code>.</p>
+
+    <h2>Token API reference</h2>
+    <dl>
+      <dt><code>GET /api/albums</code> and <code>GET /api/albums/{id}</code></dt>
+      <dd>List albums or retrieve an album and its tracks.</dd>
+      <dt><code>GET /api/tracks</code> and <code>GET /api/tracks/{id}</code></dt>
+      <dd>List tracks, search by title or artist with <code>q</code>, or retrieve one recording.</dd>
+      <dt><code>GET /api/tracks/{id}/lyrics</code></dt>
+      <dd>Read synced or plain lyrics and their source, when available.</dd>
+      <dt><code>PUT /api/tracks/{id}/lyrics</code></dt>
+      <dd>Upload or replace lyrics. Requires <strong>Upload or replace lyrics</strong>.</dd>
+      <dt><code>GET /api/stream/{id}</code></dt>
+      <dd>Read a track’s audio. Requires <strong>Read audio</strong>.</dd>
+    </dl>
+    <p><code>401</code> means the token is missing, invalid, expired, or revoked. <code>403</code> means the token lacks permission for the operation.</p>
+  </main>
+</body>
+</html>

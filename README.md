@@ -42,6 +42,9 @@ Real-time control: `GET /ws?token=...`.
 
 ### API tokens for lyrics automation
 
+Open `/docs/` on your server for the API guide and `/docs/openapi.json` for the
+machine-readable specification.
+
 Sign in at `/admin/`, open **API tokens**, and create a named token. Copy it
 when it is shown and store it in your tool's secret settings as
 `MUSIC_API_TOKEN`. Use `Authorization: Bearer` over HTTPS. Tokens can read the

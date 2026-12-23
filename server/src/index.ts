@@ -61,6 +61,13 @@ async function main() {
     prefix: "/admin/",
   });
 
+  await app.register(fastifyStatic, {
+    root: path.resolve(__dirname, "../docs"),
+    prefix: "/docs/",
+    decorateReply: false,
+  });
+  app.get("/docs", async (_req, reply) => reply.redirect("/docs/"));
+
   // Serve the built Flutter web app. WEB_DIR (a mounted volume in the
   // container) overrides the bundled ../web dir when set.
   const webRoot = config.webDir || path.resolve(__dirname, "../web");

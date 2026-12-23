@@ -1,0 +1,264 @@
+{
+  "openapi": "3.1.1",
+  "info": {
+    "title": "MusicPlayer Token API",
+    "version": "0.4.7",
+    "description": "Find recordings, read lyrics, upload timed LRC, and fetch audio. Create a token in the admin panel. All tokens can read the library. Enable the corresponding permission when issuing a token for lyrics uploads or audio."
+  },
+  "servers": [{ "url": "/", "description": "This MusicPlayer server" }],
+  "security": [{ "ApiToken": [] }],
+  "paths": {
+    "/api/albums": {
+      "get": {
+        "operationId": "listAlbums",
+        "summary": "List albums",
+        "responses": {
+          "200": {
+            "description": "Albums in the library",
+            "content": {
+              "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Album" } } }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" }
+        }
+      }
+    },
+    "/api/albums/{id}": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": {
+        "operationId": "getAlbum",
+        "summary": "Get an album and its tracks",
+        "responses": {
+          "200": {
+            "description": "Album and tracks in disc and track order",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/AlbumDetail" } }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/api/tracks": {
+      "get": {
+        "operationId": "searchTracks",
+        "summary": "Find tracks by title or artist",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "description": "Text to match in the title or artist. Omit to list tracks.",
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Up to 1,000 matching tracks",
+            "content": {
+              "application/json": { "schema": { "type": "array", "items": { "$ref": "#/components/schemas/Track" } } }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" }
+        }
+      }
+    },
+    "/api/tracks/{id}": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": {
+        "operationId": "getTrack",
+        "summary": "Get a track by ID",
+        "responses": {
+          "200": {
+            "description": "Track metadata",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/Track" } }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/api/tracks/{id}/lyrics": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": {
+        "operationId": "getLyrics",
+        "summary": "Get a track’s lyrics",
+        "responses": {
+          "200": { "$ref": "#/components/responses/Lyrics" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "502": { "description": "Lyrics lookup failed" }
+        }
+      },
+      "put": {
+        "operationId": "saveLyrics",
+        "summary": "Upload or replace a track’s lyrics",
+        "description": "Requires Upload or replace lyrics. Save a timed UTF-8 LRC file up to 256 KiB, or match a track to a known LRCLIB ID.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "text/plain": {
+              "schema": { "type": "string" },
+              "example": "[00:12.00]First line\n[00:16.40]Second line"
+            },
+            "application/json": {
+              "schema": {
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["lrc"],
+                    "properties": { "lrc": { "type": "string", "description": "Timed UTF-8 LRC text" } }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["lrclibId"],
+                    "properties": { "lrclibId": { "type": "integer", "minimum": 1 } }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": { "$ref": "#/components/responses/Lyrics" },
+          "400": { "description": "Invalid track ID, lyrics, or source selection" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "413": { "description": "Lyrics exceed 256 KiB" },
+          "502": { "description": "The lyrics provider could not supply the selected entry" }
+        }
+      }
+    },
+    "/api/stream/{id}": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": {
+        "operationId": "readAudio",
+        "summary": "Read a track’s audio",
+        "description": "Requires Read audio. Check the returned Content-Type to identify the audio format.",
+        "parameters": [
+          {
+            "name": "Range",
+            "in": "header",
+            "description": "One byte range from a specified starting offset.",
+            "schema": { "type": "string" },
+            "example": "bytes=0-1023"
+          },
+          {
+            "name": "canPlay",
+            "in": "query",
+            "description": "Comma-separated audio formats the client can decode.",
+            "schema": { "type": "string" },
+            "example": "mp3,wav,flac"
+          },
+          {
+            "name": "quality",
+            "in": "query",
+            "description": "Request an audio quality tier.",
+            "schema": { "type": "string", "enum": ["high", "medium", "low"] }
+          }
+        ],
+        "responses": {
+          "200": { "$ref": "#/components/responses/Audio" },
+          "206": {
+            "description": "Requested byte range of the audio",
+            "headers": { "Content-Range": { "schema": { "type": "string" }, "example": "bytes 0-1023/65536" } },
+            "content": {
+              "audio/*": { "schema": { "type": "string", "format": "binary" } },
+              "application/octet-stream": { "schema": { "type": "string", "format": "binary" } }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "403": { "$ref": "#/components/responses/Forbidden" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "410": { "description": "Audio file is missing from storage" },
+          "416": { "description": "The requested byte range is outside the audio file" }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ApiToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "API token created in the admin panel"
+      }
+    },
+    "parameters": {
+      "Id": { "name": "id", "in": "path", "required": true, "schema": { "type": "integer", "minimum": 1 } }
+    },
+    "responses": {
+      "Unauthorized": { "description": "API token missing, invalid, expired, or revoked" },
+      "Forbidden": { "description": "API token lacks the required permission" },
+      "NotFound": { "description": "Requested resource could not be found" },
+      "Lyrics": {
+        "description": "The current lyrics and source, when available",
+        "content": {
+          "application/json": { "schema": { "$ref": "#/components/schemas/Lyrics" } }
+        }
+      },
+      "Audio": {
+        "description": "Full track audio",
+        "content": {
+          "audio/*": { "schema": { "type": "string", "format": "binary" } },
+          "application/octet-stream": { "schema": { "type": "string", "format": "binary" } }
+        }
+      }
+    },
+    "schemas": {
+      "Album": {
+        "type": "object",
+        "required": ["id", "name"],
+        "properties": {
+          "id": { "type": "integer" },
+          "name": { "type": "string" },
+          "albumArtist": { "type": ["string", "null"] },
+          "year": { "type": ["integer", "null"] },
+          "coverArtId": { "type": ["integer", "null"] },
+          "trackCount": { "type": "integer" }
+        }
+      },
+      "AlbumDetail": {
+        "allOf": [
+          { "$ref": "#/components/schemas/Album" },
+          {
+            "type": "object",
+            "required": ["tracks"],
+            "properties": { "tracks": { "type": "array", "items": { "$ref": "#/components/schemas/Track" } } }
+          }
+        ]
+      },
+      "Track": {
+        "type": "object",
+        "required": ["id", "title", "format"],
+        "properties": {
+          "id": { "type": "integer" },
+          "title": { "type": "string" },
+          "artist": { "type": ["string", "null"] },
+          "albumId": { "type": ["integer", "null"] },
+          "trackNo": { "type": ["integer", "null"] },
+          "discNo": { "type": ["integer", "null"] },
+          "duration": { "type": ["number", "null"], "description": "Track duration in seconds" },
+          "format": { "type": "string" },
+          "coverArtId": { "type": ["integer", "null"] }
+        }
+      },
+      "Lyrics": {
+        "type": "object",
+        "required": ["synced", "plain"],
+        "properties": {
+          "synced": { "type": ["string", "null"], "description": "Timed LRC lyrics" },
+          "plain": { "type": ["string", "null"], "description": "Untimed lyrics" },
+          "lyricsfile": { "type": ["string", "null"], "description": "Detailed timing data, when available" },
+          "source": { "type": ["string", "null"] },
+          "disabled": { "type": "boolean", "description": "Lyrics have been disabled for this track" }
+        }
+      }
+    }
+  }
+}
