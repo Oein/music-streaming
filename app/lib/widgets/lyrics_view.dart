@@ -15,6 +15,7 @@ import 'karaoke_line.dart';
 
 const _motion = TossPanelLyricsMotion.centeringDuration;
 const _easing = TossPanelLyricsMotion.centeringEasing;
+final _japanese = RegExp(r'[぀-ヿ㐀-䶿一-龯]');
 
 class LyricsView extends StatefulWidget {
   const LyricsView({
@@ -28,6 +29,7 @@ class LyricsView extends StatefulWidget {
     this.centerY,
     this.contextLines = -1,
     this.estimateTiming = false,
+    this.showFurigana = false,
     this.pronunciation = 'none',
     this.translation = '',
   });
@@ -42,6 +44,7 @@ class LyricsView extends StatefulWidget {
   final double? centerY;
   final int contextLines;
   final bool estimateTiming;
+  final bool showFurigana;
   final String pronunciation;
   final String translation;
 
@@ -70,6 +73,7 @@ class _LyricsViewState extends State<LyricsView>
   int _readingRequest = 0;
   int _translationRequest = 0;
   Map<LyricLine, LyricAnnotation> _readings = {};
+  Map<LyricLine, LyricAnnotation> _furigana = {};
   Map<LyricLine, LyricAnnotation> _translations = {};
 
   @override
@@ -79,24 +83,38 @@ class _LyricsViewState extends State<LyricsView>
     _refreshTranslations();
   }
 
-  void _refreshReadings() {
+  Future<void> _refreshReadings() async {
     final request = ++_readingRequest;
     _readings = {};
+    _furigana = {};
     final api = widget.api;
-    if (api == null ||
-        _lines.isEmpty ||
-        (widget.pronunciation == 'none' && !widget.estimateTiming)) return;
-    unawaited(api
-        .annotateLyrics(widget.lines,
-            pronunciation: widget.pronunciation,
-            estimate: widget.estimateTiming)
-        .then((result) {
-      if (!mounted || request != _readingRequest) return;
-      setState(() {
-        _readings = result;
-        _previousSize = null;
-      });
-    }).catchError((Object _) {}));
+    if (api == null || _lines.isEmpty) return;
+    final showRuby = widget.showFurigana &&
+        _lines.any((line) => _japanese.hasMatch(line.text));
+    final hasPronunciation = widget.pronunciation != 'none';
+    if (!showRuby && !hasPronunciation && !widget.estimateTiming) return;
+
+    Future<Map<LyricLine, LyricAnnotation>> fetch(String mode,
+        {bool estimate = false}) async {
+      try {
+        return await api.annotateLyrics(widget.lines,
+            pronunciation: mode, estimate: estimate);
+      } catch (_) {
+        return {};
+      }
+    }
+
+    final result = await Future.wait([
+      fetch(showRuby && !hasPronunciation ? 'furigana' : widget.pronunciation,
+          estimate: widget.estimateTiming),
+      if (showRuby && hasPronunciation) fetch('furigana'),
+    ]);
+    if (!mounted || request != _readingRequest) return;
+    setState(() {
+      _readings = result.first;
+      if (showRuby) _furigana = result.last;
+      _previousSize = null;
+    });
   }
 
   void _refreshTranslations() {
@@ -145,6 +163,7 @@ class _LyricsViewState extends State<LyricsView>
       _previousSize = null;
     }
     if (oldWidget.pronunciation != widget.pronunciation ||
+        oldWidget.showFurigana != widget.showFurigana ||
         oldWidget.estimateTiming != widget.estimateTiming) {
       _previousSize = null;
       _refreshReadings();
@@ -558,7 +577,10 @@ class _LyricsViewState extends State<LyricsView>
         ? line.segments
         : reading?.segments ?? const <LyricSegment>[];
     final karaoke = active && _following && segments.isNotEmpty;
-    final readings = reading?.readings ?? const <LyricReading>[];
+    final readings = widget.pronunciation != 'none'
+        ? reading?.readings ?? const <LyricReading>[]
+        : const <LyricReading>[];
+    final ruby = _furigana[line]?.readings ?? const <LyricReading>[];
     final sigma = synced &&
             _following &&
             (index - cue.index).abs() <= TossPanelLyricsMotion.renderWindow
@@ -583,7 +605,7 @@ class _LyricsViewState extends State<LyricsView>
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (readings.isEmpty)
+            if (readings.isEmpty && ruby.isEmpty)
               _measureText(
                   index,
                   0,
@@ -597,8 +619,18 @@ class _LyricsViewState extends State<LyricsView>
                         )
                       : Text(line.text))
             else
-              _readingLine(index, line, readings, karaoke ? segments : const [],
-                  fontSize, scale, nextLineMs),
+              _readingLine(
+                index,
+                line,
+                readings: readings,
+                ruby: ruby,
+                segments: karaoke ? segments : const [],
+                fontSize: fontSize,
+                scale: scale,
+                endMs: line.endMs ??
+                    nextLineMs ??
+                    context.read<PlayerService>().duration?.inMilliseconds,
+              ),
             if (reading?.pronunciation case final String pronunciation
                 when pronunciation.isNotEmpty)
               Text(pronunciation, style: TextStyle(fontSize: fontSize * 0.48)),
@@ -636,43 +668,120 @@ class _LyricsViewState extends State<LyricsView>
   }
 
   Widget _readingLine(
-      int index,
-      LyricLine line,
-      List<LyricReading> readings,
-      List<LyricSegment> segments,
-      double fontSize,
-      double scale,
-      int? nextLineMs) {
-    final rubyAbove = widget.pronunciation == 'furigana';
-    final parts = <Widget>[];
-    final subtitle = TextStyle(fontSize: fontSize * (rubyAbove ? 0.42 : 0.48));
-    var cursor = 0;
-    for (final reading in readings) {
-      final end = cursor + reading.base.length;
-      final timed = _readingSegments(line, segments, cursor, end, nextLineMs);
-      final base = timed.isEmpty
-          ? Text(reading.base)
-          : KaraokeLine(
-              line: LyricLine(reading.base, line.position, line.endMs, timed),
-              nextLineMs: nextLineMs,
-              scale: scale,
-              offsetMs: widget.offsetMs,
-            );
-      final annotation = reading.text.isEmpty
-          ? SizedBox(height: subtitle.fontSize! * 1.3)
-          : Text(reading.text, style: subtitle, textAlign: TextAlign.center);
-      parts.add(Column(mainAxisSize: MainAxisSize.min, children: [
-        if (rubyAbove) annotation,
-        _measureText(index, parts.length, base),
-        if (!rubyAbove) annotation,
-      ]));
-      cursor = end;
+    int index,
+    LyricLine line, {
+    required List<LyricReading> readings,
+    required List<LyricReading> ruby,
+    required List<LyricSegment> segments,
+    required double fontSize,
+    required double scale,
+    required int? endMs,
+  }) {
+    final rubyStyle = TextStyle(fontSize: fontSize * 0.42);
+    final phoneticStyle = TextStyle(fontSize: fontSize * 0.48);
+    final rubySpans = _readingSpans(ruby);
+    var measured = 0;
+
+    Widget original(int from, int to, String reading) {
+      final text = line.text.substring(from, to);
+      final timed = _readingSegments(line, segments, from, to, endMs);
+      final base = _measureText(
+        index,
+        measured++,
+        timed.isEmpty
+            ? Text(text)
+            : KaraokeLine(
+                line: LyricLine(text, line.position, endMs, timed),
+                nextLineMs: null,
+                scale: scale,
+                offsetMs: widget.offsetMs,
+              ),
+      );
+      if (rubySpans.isEmpty) return base;
+      return Column(mainAxisSize: MainAxisSize.min, children: [
+        if (reading.isEmpty)
+          SizedBox(height: rubyStyle.fontSize! * (70 / 54))
+        else
+          Text(reading, style: rubyStyle, textAlign: TextAlign.center),
+        base,
+      ]);
     }
-    return Wrap(children: parts);
+
+    if (readings.isEmpty) {
+      return Wrap(children: [
+        for (final span in rubySpans) original(span.start, span.end, span.text),
+      ]);
+    }
+
+    return Wrap(children: [
+      for (final word in _readingSpans(readings))
+        Column(mainAxisSize: MainAxisSize.min, children: [
+          if (rubySpans.isEmpty)
+            original(word.start, word.end, '')
+          else
+            Wrap(children: [
+              for (final span in rubySpans)
+                if (span.start < word.end && span.end > word.start)
+                  original(
+                    math.max(span.start, word.start),
+                    math.min(span.end, word.end),
+                    span.start >= word.start && span.end <= word.end
+                        ? span.text
+                        : '',
+                  ),
+            ]),
+          if (word.text.isNotEmpty)
+            _wordPronunciation(
+                line, word, segments, endMs, phoneticStyle, scale),
+        ]),
+    ]);
+  }
+
+  List<({int start, int end, String text})> _readingSpans(
+      List<LyricReading> readings) {
+    final spans = <({int start, int end, String text})>[];
+    var start = 0;
+    for (final reading in readings) {
+      final end = start + reading.base.length;
+      spans.add((start: start, end: end, text: reading.text));
+      start = end;
+    }
+    return spans;
+  }
+
+  Widget _wordPronunciation(
+    LyricLine line,
+    ({int start, int end, String text}) word,
+    List<LyricSegment> segments,
+    int? endMs,
+    TextStyle style,
+    double scale,
+  ) {
+    final timed = _readingSegments(line, segments, word.start, word.end, endMs);
+    final covered =
+        timed.fold(0, (length, part) => length + part.end - part.start);
+    if (covered != word.end - word.start ||
+        timed.isEmpty ||
+        timed.last.endMs! <= timed.first.startMs) {
+      return Text(word.text, style: style, textAlign: TextAlign.center);
+    }
+    // Toss Panel sweeps each phonetic word over the interval of its original
+    // word. The two scripts can use different numbers of glyphs.
+    return KaraokeLine(
+      line: LyricLine(word.text, line.position, endMs, [
+        LyricSegment(
+            0, word.text.length, timed.first.startMs, timed.last.endMs),
+      ]),
+      nextLineMs: null,
+      scale: scale,
+      offsetMs: widget.offsetMs,
+      textStyle: style,
+      splitGlyphs: false,
+    );
   }
 
   List<LyricSegment> _readingSegments(LyricLine line,
-      List<LyricSegment> segments, int start, int end, int? nextLineMs) {
+      List<LyricSegment> segments, int start, int end, int? endMs) {
     final result = <LyricSegment>[];
     for (var i = 0; i < segments.length; i++) {
       final segment = segments[i];
@@ -681,8 +790,7 @@ class _LyricsViewState extends State<LyricsView>
       final to = segment.end.clamp(start, end);
       final stop = segment.endMs ??
           (i + 1 < segments.length ? segments[i + 1].startMs : null) ??
-          line.endMs ??
-          nextLineMs ??
+          endMs ??
           segment.startMs;
       final chars =
           line.text.substring(segment.start, segment.end).characters.length;
@@ -691,7 +799,7 @@ class _LyricsViewState extends State<LyricsView>
           ((stop - segment.startMs) *
                   line.text.substring(segment.start, letter).characters.length /
                   chars)
-              .round();
+              .floor();
       result.add(LyricSegment(from - start, to - start, at(from), at(to)));
     }
     return result;

@@ -205,12 +205,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
           value: s.estimateLyricTiming,
           onChanged: (value) => s.update(estimateLyricTiming: value),
         ),
+        SwitchListTile(
+          title: const Text('Furigana (ruby)'),
+          subtitle: const Text('Show kana above Japanese kanji'),
+          value: s.showLyricFurigana,
+          onChanged: (value) => s.update(showLyricFurigana: value),
+        ),
         _choice(
-          'Pronunciation',
+          'Pronunciation below lyrics',
           s.lyricsPronunciation,
           const {
             'none': 'Off',
-            'furigana': 'Furigana',
             'hangul': 'Japanese in Hangul',
             'romaji': 'Japanese in romaji',
             'hiragana': 'Hiragana',

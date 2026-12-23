@@ -15,12 +15,16 @@ class KaraokeLine extends StatefulWidget {
     required this.nextLineMs,
     required this.scale,
     required this.offsetMs,
+    this.textStyle,
+    this.splitGlyphs = true,
   });
 
   final LyricLine line;
   final int? nextLineMs;
   final double scale;
   final int offsetMs;
+  final TextStyle? textStyle;
+  final bool splitGlyphs;
 
   @override
   State<KaraokeLine> createState() => _KaraokeLineState();
@@ -53,8 +57,10 @@ class _KaraokeLineState extends State<KaraokeLine>
       _frames.stop();
     }
 
-    final style =
-        DefaultTextStyle.of(context).style.copyWith(color: Colors.white);
+    final style = DefaultTextStyle.of(context)
+        .style
+        .merge(widget.textStyle)
+        .copyWith(color: Colors.white);
     final textScaler = MediaQuery.textScalerOf(context);
     final direction = Directionality.of(context);
     final locale = Localizations.maybeLocaleOf(context);
@@ -67,6 +73,7 @@ class _KaraokeLineState extends State<KaraokeLine>
       line: widget.line,
       endMs: endMs,
       offsetMs: widget.offsetMs,
+      splitGlyphs: widget.splitGlyphs,
       lift: lift,
       style: style,
       textScaler: textScaler,
@@ -100,6 +107,7 @@ typedef _PaintInputs = ({
   LyricLine line,
   int? endMs,
   int offsetMs,
+  bool splitGlyphs,
   double lift,
   TextStyle style,
   TextScaler textScaler,
@@ -117,7 +125,8 @@ class _KaraokePainter extends CustomPainter {
   final _PaintInputs signature;
   late final _text = _createTextPainter(Colors.white);
   late final _dim = _createTextPainter(const Color(0x73FFFFFF));
-  late final _timings = _glyphTimings(signature.line, signature.endMs);
+  late final _timings =
+      _glyphTimings(signature.line, signature.endMs, signature.splitGlyphs);
   double? _width;
   List<({ui.TextBox box, int startMs, int endMs})> _glyphs = [];
   late Path _untimed;
@@ -210,6 +219,7 @@ class _KaraokePainter extends CustomPainter {
 List<({int start, int end, int startMs, int endMs})> _glyphTimings(
   LyricLine line,
   int? lineEndMs,
+  bool splitGlyphs,
 ) {
   final glyphs = <({int start, int end, int startMs, int endMs})>[];
   for (var index = 0; index < line.segments.length; index++) {
@@ -219,8 +229,8 @@ List<({int start, int end, int startMs, int endMs})> _glyphTimings(
         index + 1 < line.segments.length ? line.segments[index + 1] : null;
     final endMs = math.max(
         startMs, segment.endMs ?? next?.startMs ?? lineEndMs ?? startMs);
-    final letters =
-        line.text.substring(segment.start, segment.end).characters.toList();
+    final text = line.text.substring(segment.start, segment.end);
+    final letters = splitGlyphs ? text.characters.toList() : [text];
     var offset = segment.start;
     for (var i = 0; i < letters.length; i++) {
       final length = letters[i].length;

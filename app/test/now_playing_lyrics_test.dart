@@ -13,6 +13,7 @@ import '../lib/player/player_service.dart';
 import '../lib/remote/remote_service.dart';
 import '../lib/screens/now_playing_screen.dart';
 import '../lib/settings/settings_service.dart';
+import '../lib/widgets/karaoke_line.dart';
 import '../lib/widgets/lyrics_view.dart';
 
 class _Api extends ApiClient {
@@ -29,6 +30,32 @@ class _Api extends ApiClient {
         source: lyricsDisabled ? null : LyricsSource.lrclib,
         disabled: lyricsDisabled,
       );
+
+  @override
+  Future<Map<LyricLine, LyricAnnotation>> annotateLyrics(
+    List<LyricLine> lines, {
+    String pronunciation = 'none',
+    String translation = '',
+    bool estimate = false,
+  }) async {
+    const annotations = {
+      'furigana': [
+        {'base': '時間', 'text': 'じかん'},
+        {'base': '虚', 'text': 'むな'},
+        {'base': 'しくて', 'text': ''},
+      ],
+      'hangul': [
+        {'base': '時間', 'text': '지칸'},
+        {'base': '虚しくて', 'text': '무나시쿠테'},
+      ],
+    };
+    return {
+      for (final line in lines)
+        if (line.text == '時間虚しくて')
+          line: LyricAnnotation.fromJson(
+              {'readings': annotations[pronunciation]}, line.text),
+    };
+  }
 
   @override
   Future<void> deleteLyrics(int trackId) async => lyricsDisabled = true;
@@ -75,6 +102,10 @@ class _Player extends ChangeNotifier implements PlayerService {
       id: 1, title: 'Track', artist: 'Artist', format: 'wav', duration: 55);
   @override
   Duration get position => const Duration(seconds: 1);
+  @override
+  Duration get precisePosition => position;
+  @override
+  bool get hasContinuousPosition => false;
   @override
   Duration get duration => const Duration(seconds: 55);
   @override
@@ -138,6 +169,47 @@ Future<void> _mount(WidgetTester tester,
 }
 
 void main() {
+  testWidgets('furigana and timed Hangul appear together over the same lyrics',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final settings = SettingsService();
+    await settings.update(lyricsPronunciation: 'hangul');
+    await settings.setLyricsOffsetMs(null, 1, 150);
+    await _mount(
+      tester,
+      settings: settings,
+      platform: TargetPlatform.macOS,
+      size: const Size(1440, 900),
+      lrc: '[00:00.00]<00:00.00>時間<00:00.42>虚'
+          '<00:00.90>し<00:00.98>く<00:01.28>て<00:01.63>',
+    );
+    await tester.pumpAndSettle();
+
+    final ruby = tester.getCenter(find.text('じかん'));
+    final original = tester.getCenter(find.text('時間'));
+    final hangul = tester.getCenter(find.text('지칸'));
+    expect(ruby.dx, closeTo(original.dx, 1));
+    expect(hangul.dx, closeTo(original.dx, 1));
+    expect(ruby.dy, lessThan(original.dy));
+    expect(hangul.dy, greaterThan(original.dy));
+    expect(original.dy, closeTo(450, 1));
+
+    final timed = tester.widgetList<KaraokeLine>(find.byType(KaraokeLine));
+    for (final (text, start, end) in [('지칸', 0, 420), ('무나시쿠테', 420, 1630)]) {
+      final word = timed.singleWhere((part) => part.line.text == text);
+      expect(word.offsetMs, 150);
+      expect(word.splitGlyphs, isFalse);
+      expect(word.line.segments.single.startMs, start);
+      expect(word.line.segments.single.endMs, end);
+    }
+
+    await settings.update(showLyricFurigana: false);
+    await tester.pumpAndSettle();
+    expect(find.text('じかん'), findsNothing);
+    expect(find.text('지칸'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   for (final (size, padding) in [
     (const Size(851, 393), const FakeViewPadding(left: 40)),
     (const Size(568, 280), const FakeViewPadding(right: 36, bottom: 20)),

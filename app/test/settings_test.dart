@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -24,7 +26,8 @@ void main() {
       lyricsFontScale: 1.2,
       lyricsFullscreenDelay: 10,
       estimateLyricTiming: true,
-      lyricsPronunciation: 'furigana',
+      showLyricFurigana: false,
+      lyricsPronunciation: 'hangul',
       lyricsTranslation: 'ko',
     );
 
@@ -36,8 +39,19 @@ void main() {
     expect(b.lyricsFontScale, 1.2);
     expect(b.lyricsFullscreenDelay, 10);
     expect(b.estimateLyricTiming, isTrue);
-    expect(b.lyricsPronunciation, 'furigana');
+    expect(b.showLyricFurigana, isFalse);
+    expect(b.lyricsPronunciation, 'hangul');
     expect(b.lyricsTranslation, 'ko');
+  });
+
+  test('the former furigana option migrates to the ruby switch', () async {
+    SharedPreferences.setMockInitialValues({
+      'settings_v1': jsonEncode({'lyricsPronunciation': 'furigana'}),
+    });
+    final settings = SettingsService();
+    await settings.load();
+    expect(settings.showLyricFurigana, isTrue);
+    expect(settings.lyricsPronunciation, 'none');
   });
 
   test('lyrics offsets persist separately by server and track', () async {
@@ -80,15 +94,16 @@ void main() {
     final section = find.widgetWithText(ListTile, 'Lyrics');
     await tester.tap(section);
     await tester.pumpAndSettle();
-    final pronunciation = find.text('Pronunciation');
+    final pronunciation = find.text('Pronunciation below lyrics');
     expect(tester.getRect(pronunciation).left,
         greaterThan(tester.getRect(section).right));
     expect(find.text('Preload upcoming tracks'), findsNothing);
     await tester.tap(pronunciation);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Furigana'));
+    await tester.tap(find.text('Japanese in Hangul'));
     await tester.pumpAndSettle();
-    expect(settings.lyricsPronunciation, 'furigana');
+    expect(settings.lyricsPronunciation, 'hangul');
+    expect(settings.showLyricFurigana, isTrue);
 
     tester.view.physicalSize = const Size(390, 820);
     await tester.pumpAndSettle();

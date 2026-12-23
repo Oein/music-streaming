@@ -147,6 +147,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   Future<void> _showLyricsMenu(ApiClient api, Track track) async {
     final busy = _lyricsEdit != null;
     final disabled = _lyricsDisabled;
+    final settings = context.read<SettingsService>();
     final status = _lyricsEdit?.label ??
         (disabled
             ? 'Lyrics removed'
@@ -178,6 +179,15 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
             onTap: () {
               Navigator.pop(sheetContext);
               unawaited(_adjustLyricsTiming(api, track));
+            },
+          ),
+        if (_hasLyrics)
+          SwitchListTile(
+            title: const Text('Furigana (ruby)'),
+            value: settings.showLyricFurigana,
+            onChanged: (value) {
+              Navigator.pop(sheetContext);
+              unawaited(settings.update(showLyricFurigana: value));
             },
           ),
         ListTile(
@@ -764,6 +774,7 @@ class _LyricsLayout extends StatelessWidget {
           double fontScale,
           int contextLines,
           bool estimate,
+          bool showFurigana,
           String pronunciation,
           String translation
         })>(
@@ -771,6 +782,7 @@ class _LyricsLayout extends StatelessWidget {
         fontScale: settings.lyricsFontScale,
         contextLines: settings.lyricsContextLines,
         estimate: settings.estimateLyricTiming,
+        showFurigana: settings.showLyricFurigana,
         pronunciation: settings.lyricsPronunciation,
         translation: settings.lyricsTranslation
       ),
@@ -790,6 +802,7 @@ class _LyricsLayout extends StatelessWidget {
         centerY: centerY - headerSpace,
         contextLines: presentation.contextLines,
         estimateTiming: presentation.estimate,
+        showFurigana: presentation.showFurigana,
         pronunciation: presentation.pronunciation,
         translation: presentation.translation,
       );

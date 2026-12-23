@@ -298,7 +298,7 @@ lines:
         api: api,
         lines: const [LyricLine('未来', Duration.zero)],
         offsetMs: 200,
-        pronunciation: 'furigana',
+        showFurigana: true,
         translation: 'en',
         estimateTiming: true,
       ))),

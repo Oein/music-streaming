@@ -34,6 +34,7 @@ class SettingsService extends ChangeNotifier {
   int lyricsContextLines = -1;
   int lyricsFullscreenDelay = 0;
   bool estimateLyricTiming = false;
+  bool showLyricFurigana = true;
   String lyricsPronunciation = 'none';
   String lyricsTranslation = '';
 
@@ -89,8 +90,12 @@ class SettingsService extends ChangeNotifier {
             (j['lyricsFullscreenDelay'] as int?) ?? lyricsFullscreenDelay;
         estimateLyricTiming =
             (j['estimateLyricTiming'] as bool?) ?? estimateLyricTiming;
-        lyricsPronunciation =
-            (j['lyricsPronunciation'] as String?) ?? lyricsPronunciation;
+        final pronunciation = j['lyricsPronunciation'] as String?;
+        showLyricFurigana =
+            (j['showLyricFurigana'] as bool?) ?? (pronunciation != 'none');
+        if (pronunciation != null && pronunciation != 'furigana') {
+          lyricsPronunciation = pronunciation;
+        }
         lyricsTranslation =
             (j['lyricsTranslation'] as String?) ?? lyricsTranslation;
         final offsets = j['lyricsOffsets'];
@@ -125,6 +130,7 @@ class SettingsService extends ChangeNotifier {
           'lyricsContextLines': lyricsContextLines,
           'lyricsFullscreenDelay': lyricsFullscreenDelay,
           'estimateLyricTiming': estimateLyricTiming,
+          'showLyricFurigana': showLyricFurigana,
           'lyricsPronunciation': lyricsPronunciation,
           'lyricsTranslation': lyricsTranslation,
           'lyricsOffsets': _lyricsOffsets,
@@ -150,6 +156,7 @@ class SettingsService extends ChangeNotifier {
     int? lyricsContextLines,
     int? lyricsFullscreenDelay,
     bool? estimateLyricTiming,
+    bool? showLyricFurigana,
     String? lyricsPronunciation,
     String? lyricsTranslation,
   }) async {
@@ -180,6 +187,7 @@ class SettingsService extends ChangeNotifier {
     this.lyricsFullscreenDelay =
         lyricsFullscreenDelay ?? this.lyricsFullscreenDelay;
     this.estimateLyricTiming = estimateLyricTiming ?? this.estimateLyricTiming;
+    this.showLyricFurigana = showLyricFurigana ?? this.showLyricFurigana;
     this.lyricsPronunciation = lyricsPronunciation ?? this.lyricsPronunciation;
     this.lyricsTranslation = lyricsTranslation ?? this.lyricsTranslation;
     await _save();
