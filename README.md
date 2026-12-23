@@ -29,10 +29,50 @@ npm run dev                   # start on http://0.0.0.0:4300
 Open `http://localhost:4300/admin/` on the server machine, log in, add a folder
 by its absolute path, and press **Scan**. Albums/tracks appear once the scan finishes.
 
+Under **Users**, administrators can create member accounts. Members sign in
+through the music app with their own credentials. Accounts share the music
+catalog and lyrics, with separate playlists, likes, listening history, and
+remote playback devices. Administrators manage accounts and edit the shared
+lyrics. Existing personal data belongs to the original administrator.
+
 Key endpoints (all under `/api`, bearer-token auth):
 `auth/login`, `albums`, `albums/:id`, `tracks`, `playlists*`, `stream/:id`
 (Range + `?canPlay=` transcode hint), `cover/:id`, `admin/folders`, `admin/scan`.
 Real-time control: `GET /ws?token=...`.
+
+### API tokens for lyrics automation
+
+Sign in at `/admin/`, open **API tokens**, and create a named token. Copy it
+when it is shown and store it in your tool's secret settings as
+`MUSIC_API_TOKEN`. Use `Authorization: Bearer` over HTTPS. Tokens can read the
+library and existing lyrics by default. Enable **Upload or replace lyrics** to
+save an LRC, or **Read audio** to fetch the track for aligning timestamps. You
+can revoke individual tokens from the same page.
+
+Find the intended recording by song title or artist and use its `id`:
+
+```bash
+curl --fail-with-body --get "$MUSIC_URL/api/tracks" \
+  -H "Authorization: Bearer $MUSIC_API_TOKEN" \
+  --data-urlencode 'q=Song title'
+```
+
+Read existing lyrics, then upload a UTF-8 timed LRC if you want to replace them:
+
+```bash
+curl --fail-with-body "$MUSIC_URL/api/tracks/123/lyrics" \
+  -H "Authorization: Bearer $MUSIC_API_TOKEN"
+
+curl --fail-with-body -X PUT "$MUSIC_URL/api/tracks/123/lyrics" \
+  -H "Authorization: Bearer $MUSIC_API_TOKEN" \
+  -H 'Content-Type: text/plain; charset=utf-8' \
+  --data-binary @song.lrc
+```
+
+Set `MUSIC_URL` to the server origin, such as `https://music.example.com`. The
+upload accepts up to 256 KiB and also supports JSON with an `lrc` string. The
+optional audio permission enables `GET /api/stream/123` with the same Bearer
+header and HTTP Range support.
 
 ## App
 

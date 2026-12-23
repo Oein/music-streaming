@@ -34,11 +34,11 @@ function rangeFrom(query: unknown): Range {
   };
 }
 
-function rangeSql({ from, to }: Range): Prisma.Sql {
-  const parts: Prisma.Sql[] = [];
+function rangeSql(userId: number, { from, to }: Range): Prisma.Sql {
+  const parts = [Prisma.sql`userId = ${userId}`];
   if (from) parts.push(Prisma.sql`day >= ${from}`);
   if (to) parts.push(Prisma.sql`day <= ${to}`);
-  return parts.length ? Prisma.sql`WHERE ${Prisma.join(parts, " AND ")}` : Prisma.empty;
+  return Prisma.sql`WHERE ${Prisma.join(parts, " AND ")}`;
 }
 
 const num = (v: unknown) => Number(v ?? 0);
@@ -61,9 +61,10 @@ async function trackMap(ids: number[]) {
 export async function statsRoutes(app: FastifyInstance) {
   app.addHook("preHandler", requireAuth);
 
-  // Record (or update) listen events. Idempotent per clientId; a re-sent event
+  // Record (or update) listen events. Idempotent per user and clientId; a re-sent event
   // only ever grows, so out-of-order retries can't shrink a listen.
   app.post("/api/stats/listens", async (req, reply) => {
+    const userId = req.user!.sub;
     const body = (req.body ?? {}) as { events?: IncomingEvent[] };
     const events = Array.isArray(body.events) ? body.events.slice(0, MAX_BATCH) : [];
     const valid = events.filter(
@@ -101,11 +102,12 @@ export async function statsRoutes(app: FastifyInstance) {
         const startedAt = new Date((e.startedAt as string | number) ?? Date.now());
         const clientId = e.clientId as string;
 
-        const existing = await tx.listenEvent.findUnique({ where: { clientId } });
+        const key = { userId_clientId: { userId, clientId } };
+        const existing = await tx.listenEvent.findUnique({ where: key });
         if (existing) {
           if (seconds > existing.seconds) {
             await tx.listenEvent.update({
-              where: { clientId },
+              where: key,
               data: { seconds, counted: seconds >= threshold },
             });
           }
@@ -113,6 +115,7 @@ export async function statsRoutes(app: FastifyInstance) {
           await tx.listenEvent.create({
             data: {
               clientId,
+              userId,
               trackId: track.id,
               title: track.title,
               artist: track.artist,
@@ -135,7 +138,7 @@ export async function statsRoutes(app: FastifyInstance) {
 
   // Per-day totals for the heatmap.
   app.get("/api/stats/calendar", async (req) => {
-    const where = rangeSql(rangeFrom(req.query));
+    const where = rangeSql(req.user!.sub, rangeFrom(req.query));
     const rows = await prisma.$queryRaw<{ day: string; seconds: unknown; plays: unknown }[]>`
       SELECT day, SUM(seconds) AS seconds, SUM(counted) AS plays
       FROM ListenEvent ${where}
@@ -154,7 +157,7 @@ export async function statsRoutes(app: FastifyInstance) {
     >`
       SELECT trackId, MAX(title) AS title, MAX(artist) AS artist, MAX(albumName) AS albumName,
              SUM(seconds) AS seconds, SUM(counted) AS plays
-      FROM ListenEvent WHERE day = ${day}
+      FROM ListenEvent WHERE userId = ${req.user!.sub} AND day = ${day}
       GROUP BY COALESCE(CAST(trackId AS TEXT), 'x:' || title)
       ORDER BY seconds DESC`;
     const tracks = await trackMap(rows.flatMap((r) => (r.trackId == null ? [] : [r.trackId])));
@@ -179,7 +182,7 @@ export async function statsRoutes(app: FastifyInstance) {
   app.get("/api/stats/top", async (req) => {
     const range = rangeFrom(req.query);
     const limit = Math.min(Math.max(Number((req.query as { limit?: string }).limit) || 10, 1), 50);
-    const where = rangeSql(range);
+    const where = rangeSql(req.user!.sub, range);
 
     const [totals] = await prisma.$queryRaw<{ seconds: unknown; plays: unknown; days: unknown }[]>`
       SELECT SUM(seconds) AS seconds, SUM(counted) AS plays, COUNT(DISTINCT day) AS days
@@ -204,7 +207,7 @@ export async function statsRoutes(app: FastifyInstance) {
 
     const artistRows = await prisma.$queryRaw<{ artist: string; seconds: unknown; plays: unknown }[]>`
       SELECT artist, SUM(seconds) AS seconds, SUM(counted) AS plays
-      FROM ListenEvent ${where === Prisma.empty ? Prisma.sql`WHERE artist IS NOT NULL` : Prisma.sql`${where} AND artist IS NOT NULL`}
+      FROM ListenEvent ${where} AND artist IS NOT NULL
       GROUP BY artist
       ORDER BY plays DESC, seconds DESC LIMIT ${limit}`;
 

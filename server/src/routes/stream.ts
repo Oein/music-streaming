@@ -72,8 +72,11 @@ export async function streamRoutes(app: FastifyInstance) {
   // `quality` (optional) asks for an AAC transcode at that tier — used by
   // offline downloads. The served tier is reported in X-Audio-Quality
   // ("original" | "high" | "medium" | "low").
-  app.get("/api/stream/:id", async (req, reply) => {
+  app.get("/api/stream/:id", { config: { apiTokenScope: "streamAudio" } }, async (req, reply) => {
     const id = Number((req.params as { id: string }).id);
+    if (!Number.isSafeInteger(id) || id < 1) {
+      return reply.code(400).send({ error: "invalid track id" });
+    }
     const track = await prisma.track.findUnique({ where: { id } });
     if (!track) return reply.code(404).send({ error: "not found" });
 
@@ -83,7 +86,10 @@ export async function streamRoutes(app: FastifyInstance) {
       return reply.code(410).send({ error: "file missing on disk" });
     }
 
-    const canPlayRaw = (req.query as { canPlay?: string }).canPlay;
+    const canPlayRaw = (req.query as { canPlay?: unknown }).canPlay;
+    if (canPlayRaw !== undefined && typeof canPlayRaw !== "string") {
+      return reply.code(400).send({ error: "invalid audio format list" });
+    }
     const clientCanPlay = canPlayRaw
       ? new Set(
           canPlayRaw

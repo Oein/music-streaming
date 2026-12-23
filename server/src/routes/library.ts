@@ -3,7 +3,7 @@ import sharp from "sharp";
 import { Prisma } from "@prisma/client";
 import { isTimedLrc, lyricsById, searchLyrics, trackLyrics } from "../library/lyrics.js";
 import { annotateLyrics, pronunciationModes, translationLanguages } from "../library/lyrics_annotations/index.js";
-import { requireAuth } from "../auth/auth.js";
+import { requireAuth, requireLyricsEditor } from "../auth/auth.js";
 import { prisma } from "../db/client.js";
 
 // In-memory cache of converted WebP covers, keyed by `${id}:${size}`.
@@ -17,6 +17,12 @@ function setCoverCache(id: number, size: number, buf: Buffer): void {
   // Simple bound to avoid unbounded growth.
   if (coverCache.size > 2000) coverCache.clear();
   coverCache.set(coverKey(id, size), buf);
+}
+
+function visibleTrack<T extends { filePath: string }>(track: T, forApiToken?: boolean) {
+  if (!forApiToken) return track;
+  const { filePath, ...metadata } = track;
+  return metadata;
 }
 
 // Build the artist label for an album: show up to 2 distinct track artists,
@@ -41,7 +47,7 @@ export async function libraryRoutes(app: FastifyInstance) {
   app.addHook("preHandler", requireAuth);
 
   // List albums with track counts and a computed artist label.
-  app.get("/api/albums", async () => {
+  app.get("/api/albums", { config: { apiTokenScope: "libraryRead" } }, async () => {
     const albums = await prisma.album.findMany({
       orderBy: [{ albumArtist: "asc" }, { name: "asc" }],
       include: { _count: { select: { tracks: true } } },
@@ -59,8 +65,11 @@ export async function libraryRoutes(app: FastifyInstance) {
   });
 
   // Album detail with ordered tracks.
-  app.get("/api/albums/:id", async (req, reply) => {
+  app.get("/api/albums/:id", { config: { apiTokenScope: "libraryRead" } }, async (req, reply) => {
     const id = Number((req.params as { id: string }).id);
+    if (!Number.isSafeInteger(id) || id < 1) {
+      return reply.code(400).send({ error: "invalid album id" });
+    }
     const album = await prisma.album.findUnique({
       where: { id },
       include: {
@@ -71,16 +80,19 @@ export async function libraryRoutes(app: FastifyInstance) {
     return {
       ...album,
       albumArtist: await albumArtistLabel(album.id, album.albumArtist),
-      tracks: album.tracks.map((t) => ({
-        ...t,
-        coverArtId: t.coverArtId ?? album.coverArtId,
-      })),
+      tracks: album.tracks.map((t) => visibleTrack(
+        { ...t, coverArtId: t.coverArtId ?? album.coverArtId }, req.apiTokenAuthenticated,
+      )),
     };
   });
 
   // Flat track list (searchable).
-  app.get("/api/tracks", async (req) => {
-    const q = (req.query as { q?: string }).q?.trim();
+  app.get("/api/tracks", { config: { apiTokenScope: "libraryRead" } }, async (req, reply) => {
+    const query = (req.query as { q?: unknown }).q;
+    if (query !== undefined && typeof query !== "string") {
+      return reply.code(400).send({ error: "invalid track query" });
+    }
+    const q = query?.trim();
     const tracks = await prisma.track.findMany({
       where: q
         ? {
@@ -96,15 +108,20 @@ export async function libraryRoutes(app: FastifyInstance) {
     });
     return tracks.map((t) => {
       const { album, ...rest } = t;
-      return { ...rest, coverArtId: t.coverArtId ?? album?.coverArtId ?? null };
+      return visibleTrack(
+        { ...rest, coverArtId: t.coverArtId ?? album?.coverArtId ?? null }, req.apiTokenAuthenticated,
+      );
     });
   });
 
-  app.get("/api/tracks/:id", async (req, reply) => {
+  app.get("/api/tracks/:id", { config: { apiTokenScope: "libraryRead" } }, async (req, reply) => {
     const id = Number((req.params as { id: string }).id);
+    if (!Number.isSafeInteger(id) || id < 1) {
+      return reply.code(400).send({ error: "invalid track id" });
+    }
     const track = await prisma.track.findUnique({ where: { id } });
     if (!track) return reply.code(404).send({ error: "not found" });
-    return track;
+    return visibleTrack(track, req.apiTokenAuthenticated);
   });
 
   app.get("/api/lyrics/search", async (req, reply) => {
@@ -137,7 +154,7 @@ export async function libraryRoutes(app: FastifyInstance) {
     return annotateLyrics(lines, mode, language);
   });
 
-  app.get("/api/tracks/:id/lyrics", async (req, reply) => {
+  app.get("/api/tracks/:id/lyrics", { config: { apiTokenScope: "libraryRead" } }, async (req, reply) => {
     const id = Number((req.params as { id: string }).id);
     if (!Number.isSafeInteger(id) || id < 1) {
       return reply.code(400).send({ error: "invalid track id" });
@@ -168,12 +185,17 @@ export async function libraryRoutes(app: FastifyInstance) {
     }
   });
 
-  app.put("/api/tracks/:id/lyrics", async (req, reply) => {
+  app.put("/api/tracks/:id/lyrics", {
+    config: { apiTokenScope: "writeLyrics" }, preHandler: requireLyricsEditor,
+  }, async (req, reply) => {
     const id = Number((req.params as { id: string }).id);
     if (!Number.isSafeInteger(id) || id < 1) {
       return reply.code(400).send({ error: "invalid track id" });
     }
-    const { lrc, lrclibId } = (req.body ?? {}) as { lrc?: unknown; lrclibId?: unknown };
+    const { lrc, lrclibId } = (typeof req.body === "string" ? { lrc: req.body } : req.body ?? {}) as {
+      lrc?: unknown;
+      lrclibId?: unknown;
+    };
     if (lrc !== undefined && lrclibId !== undefined) {
       return reply.code(400).send({ error: "choose one lyrics source" });
     }
@@ -226,7 +248,7 @@ export async function libraryRoutes(app: FastifyInstance) {
     return { synced: synced ? text : null, plain: synced ? null : text, lyricsfile, source };
   });
 
-  app.delete("/api/tracks/:id/lyrics", async (req, reply) => {
+  app.delete("/api/tracks/:id/lyrics", { preHandler: requireLyricsEditor }, async (req, reply) => {
     const id = Number((req.params as { id: string }).id);
     if (!Number.isSafeInteger(id) || id < 1) {
       return reply.code(400).send({ error: "invalid track id" });
@@ -247,7 +269,7 @@ export async function libraryRoutes(app: FastifyInstance) {
     return reply.code(204).send();
   });
 
-  app.post("/api/tracks/:id/lyrics/restore", async (req, reply) => {
+  app.post("/api/tracks/:id/lyrics/restore", { preHandler: requireLyricsEditor }, async (req, reply) => {
     const id = Number((req.params as { id: string }).id);
     if (!Number.isSafeInteger(id) || id < 1) {
       return reply.code(400).send({ error: "invalid track id" });

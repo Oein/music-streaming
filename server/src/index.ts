@@ -21,7 +21,19 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 async function main() {
   await ensureSchema();
-  const app = Fastify({ logger: true });
+  const app = Fastify({
+    logger: {
+      serializers: {
+        req: (request) => ({
+          method: request.method,
+          url: request.url?.split("?", 1)[0],
+          hostname: request.hostname,
+          remoteAddress: request.ip,
+          remotePort: request.socket.remotePort,
+        }),
+      },
+    },
+  });
 
   await app.register(cors, { origin: true });
   await app.register(fastifyWebsocket);

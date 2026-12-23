@@ -1,12 +1,14 @@
 import type { FastifyInstance } from "fastify";
+import { Prisma } from "@prisma/client";
 import { requireAuth } from "../auth/auth.js";
 import { prisma } from "../db/client.js";
 
 export async function playlistRoutes(app: FastifyInstance) {
   app.addHook("preHandler", requireAuth);
 
-  app.get("/api/playlists", async () => {
+  app.get("/api/playlists", async req => {
     const playlists = await prisma.playlist.findMany({
+      where: { userId: req.user!.sub },
       orderBy: { createdAt: "desc" },
       include: { _count: { select: { tracks: true } } },
     });
@@ -21,7 +23,7 @@ export async function playlistRoutes(app: FastifyInstance) {
   app.get("/api/playlists/:id", async (req, reply) => {
     const id = Number((req.params as { id: string }).id);
     const playlist = await prisma.playlist.findUnique({
-      where: { id },
+      where: { id, userId: req.user!.sub },
       include: {
         tracks: {
           orderBy: { position: "asc" },
@@ -44,7 +46,7 @@ export async function playlistRoutes(app: FastifyInstance) {
   app.post("/api/playlists", async (req, reply) => {
     const { name } = (req.body ?? {}) as { name?: string };
     if (!name?.trim()) return reply.code(400).send({ error: "name required" });
-    const playlist = await prisma.playlist.create({ data: { name: name.trim() } });
+    const playlist = await prisma.playlist.create({ data: { name: name.trim(), userId: req.user!.sub } });
     return playlist;
   });
 
@@ -52,16 +54,21 @@ export async function playlistRoutes(app: FastifyInstance) {
     const id = Number((req.params as { id: string }).id);
     const { name } = (req.body ?? {}) as { name?: string };
     if (!name?.trim()) return reply.code(400).send({ error: "name required" });
-    const playlist = await prisma.playlist.update({
-      where: { id },
-      data: { name: name.trim() },
-    });
-    return playlist;
+    try {
+      return await prisma.playlist.update({
+        where: { id, userId: req.user!.sub }, data: { name: name.trim() },
+      });
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
+        return reply.code(404).send({ error: "not found" });
+      }
+      throw error;
+    }
   });
 
   app.delete("/api/playlists/:id", async (req) => {
     const id = Number((req.params as { id: string }).id);
-    await prisma.playlist.deleteMany({ where: { id } });
+    await prisma.playlist.deleteMany({ where: { id, userId: req.user!.sub } });
     return { ok: true };
   });
 
@@ -70,12 +77,17 @@ export async function playlistRoutes(app: FastifyInstance) {
     const id = Number((req.params as { id: string }).id);
     const { trackId } = (req.body ?? {}) as { trackId?: number };
     if (!trackId) return reply.code(400).send({ error: "trackId required" });
-    const last = await prisma.playlistTrack.findFirst({
-      where: { playlistId: id },
-      orderBy: { position: "desc" },
+    const position = await prisma.$transaction(async tx => {
+      const playlist = await tx.playlist.findUnique({
+        where: { id, userId: req.user!.sub },
+        select: { tracks: { orderBy: { position: "desc" }, take: 1, select: { position: true } } },
+      });
+      if (!playlist) return null;
+      const next = (playlist.tracks[0]?.position ?? -1) + 1;
+      await tx.playlistTrack.create({ data: { playlistId: id, trackId, position: next } });
+      return next;
     });
-    const position = (last?.position ?? -1) + 1;
-    await prisma.playlistTrack.create({ data: { playlistId: id, trackId, position } });
+    if (position === null) return reply.code(404).send({ error: "not found" });
     return { ok: true, position };
   });
 
@@ -86,7 +98,11 @@ export async function playlistRoutes(app: FastifyInstance) {
     if (!Array.isArray(trackIds)) {
       return reply.code(400).send({ error: "trackIds array required" });
     }
-    await prisma.$transaction(async (tx) => {
+    const updated = await prisma.$transaction(async (tx) => {
+      const playlist = await tx.playlist.findUnique({
+        where: { id, userId: req.user!.sub }, select: { id: true },
+      });
+      if (!playlist) return false;
       await tx.playlistTrack.deleteMany({ where: { playlistId: id } });
       // Two-phase not needed since we deleted all rows first.
       for (let i = 0; i < trackIds.length; i++) {
@@ -94,7 +110,9 @@ export async function playlistRoutes(app: FastifyInstance) {
           data: { playlistId: id, trackId: trackIds[i], position: i },
         });
       }
+      return true;
     });
+    if (!updated) return reply.code(404).send({ error: "not found" });
     return { ok: true };
   });
 }

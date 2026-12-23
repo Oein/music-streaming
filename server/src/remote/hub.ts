@@ -3,8 +3,7 @@ import type { WebSocket } from "ws";
 import { verifyToken } from "../auth/auth.js";
 
 // Real-time hub enabling one device to control playback on another
-// (Spotify-Connect style). All sockets belong to the single user, so any
-// device may control any other.
+// (Spotify-Connect style). Each account can control its own devices.
 //
 // Message protocol (JSON):
 //   client -> server:
@@ -18,6 +17,7 @@ import { verifyToken } from "../auth/auth.js";
 
 interface Conn {
   socket: WebSocket;
+  userId: number;
   deviceId: string;
   deviceName: string;
   lastState: unknown;
@@ -25,25 +25,25 @@ interface Conn {
 
 const conns = new Map<WebSocket, Conn>();
 
-function deviceList() {
-  return [...conns.values()].map((c) => ({
+function deviceList(userId: number) {
+  return [...conns.values()].filter(c => c.userId === userId).map((c) => ({
     id: c.deviceId,
     name: c.deviceName,
     state: c.lastState ?? null,
   }));
 }
 
-function broadcast(msg: unknown, except?: WebSocket) {
+function broadcast(userId: number, msg: unknown, except?: WebSocket) {
   const data = JSON.stringify(msg);
   for (const c of conns.values()) {
-    if (c.socket !== except && c.socket.readyState === c.socket.OPEN) {
+    if (c.userId === userId && c.socket !== except && c.socket.readyState === c.socket.OPEN) {
       c.socket.send(data);
     }
   }
 }
 
-function broadcastDevices() {
-  broadcast({ type: "devices", devices: deviceList() });
+function broadcastDevices(userId: number) {
+  broadcast(userId, { type: "devices", devices: deviceList(userId) });
 }
 
 export async function registerRemoteHub(app: FastifyInstance) {
@@ -55,6 +55,7 @@ export async function registerRemoteHub(app: FastifyInstance) {
       socket.close(4401, "unauthorized");
       return;
     }
+    const userId = payload.sub;
 
     socket.on("message", (raw: Buffer) => {
       let msg: any;
@@ -63,23 +64,23 @@ export async function registerRemoteHub(app: FastifyInstance) {
       } catch {
         return;
       }
+      if (msg === null || typeof msg !== "object") return;
 
       switch (msg.type) {
         case "hello": {
           conns.set(socket, {
             socket,
+            userId,
             deviceId: String(msg.deviceId),
             deviceName: String(msg.deviceName ?? "Device"),
             lastState: null,
           });
-          // Send the current device list to the newcomer and everyone else.
-          socket.send(JSON.stringify({ type: "devices", devices: deviceList() }));
-          broadcastDevices();
+          broadcastDevices(userId);
           break;
         }
         case "command": {
           // Route command to the target device's socket.
-          const target = [...conns.values()].find((c) => c.deviceId === msg.target);
+          const target = [...conns.values()].find(c => c.userId === userId && c.deviceId === msg.target);
           if (target && target.socket.readyState === target.socket.OPEN) {
             const from = conns.get(socket)?.deviceId ?? null;
             target.socket.send(
@@ -98,10 +99,11 @@ export async function registerRemoteHub(app: FastifyInstance) {
           if (conn) {
             conn.lastState = msg.state;
             broadcast(
+              userId,
               { type: "state", from: conn.deviceId, state: msg.state },
               socket
             );
-            broadcastDevices();
+            broadcastDevices(userId);
           }
           break;
         }
@@ -110,7 +112,7 @@ export async function registerRemoteHub(app: FastifyInstance) {
 
     socket.on("close", () => {
       conns.delete(socket);
-      broadcastDevices();
+      broadcastDevices(userId);
     });
   });
 }

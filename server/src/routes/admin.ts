@@ -2,7 +2,9 @@ import { promises as fs } from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import type { FastifyInstance } from "fastify";
-import { requireAuth } from "../auth/auth.js";
+import { Prisma } from "@prisma/client";
+import { hashPassword, requireAdmin, requireAuth } from "../auth/auth.js";
+import { apiTokenListFields, issueApiToken } from "../auth/apiTokens.js";
 import { prisma } from "../db/client.js";
 import { getScanStatus, scanAll, scanFolder } from "../library/scanner.js";
 
@@ -18,6 +20,80 @@ function normalizeExtensions(input: string[] | string | undefined): string | nul
 
 export async function adminRoutes(app: FastifyInstance) {
   app.addHook("preHandler", requireAuth);
+  app.addHook("preHandler", requireAdmin);
+
+  const userFields = { id: true, username: true, isAdmin: true } as const;
+
+  app.get("/api/admin/users", async (_req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    return prisma.user.findMany({ orderBy: { username: "asc" }, select: userFields });
+  });
+
+  app.post("/api/admin/users", async (req, reply) => {
+    const { username, password } = (req.body ?? {}) as { username?: unknown; password?: unknown };
+    const name = typeof username === "string" ? username.trim() : "";
+    if (!name || name.length > 64 || /\p{Cc}/u.test(name)) {
+      return reply.code(400).send({ error: "username must contain 1 to 64 printable characters" });
+    }
+    if (typeof password !== "string" || password.trim().length < 12 || password.length > 256) {
+      return reply.code(400).send({ error: "password must contain 12 to 256 characters" });
+    }
+    try {
+      const user = await prisma.user.create({
+        data: { username: name, passwordHash: await hashPassword(password), isAdmin: false },
+        select: userFields,
+      });
+      return reply.code(201).header("Cache-Control", "no-store").send(user);
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
+        return reply.code(409).send({ error: "username already exists" });
+      }
+      throw error;
+    }
+  });
+
+  app.get("/api/admin/api-tokens", async (req, reply) => {
+    reply.header("Cache-Control", "no-store");
+    return prisma.apiToken.findMany({
+      where: { userId: req.user!.sub },
+      orderBy: { id: "desc" },
+      select: apiTokenListFields,
+    });
+  });
+
+  app.post("/api/admin/api-tokens", async (req, reply) => {
+    const { name, days = 30, writeLyrics = false, streamAudio = false } = (req.body ?? {}) as {
+      name?: unknown;
+      days?: unknown;
+      writeLyrics?: unknown;
+      streamAudio?: unknown;
+    };
+    const label = typeof name === "string" ? name.trim() : "";
+    if (!label || label.length > 80) {
+      return reply.code(400).send({ error: "token name must contain 1 to 80 characters" });
+    }
+    if (typeof days !== "number" || !Number.isInteger(days) || days < 1 || days > 365 ||
+      typeof writeLyrics !== "boolean" || typeof streamAudio !== "boolean") {
+      return reply.code(400).send({ error: "invalid token permissions or expiration" });
+    }
+    const token = await issueApiToken({
+      userId: req.user!.sub,
+      name: label,
+      writeLyrics,
+      streamAudio,
+      expiresAt: new Date(Date.now() + days * 86_400_000),
+    });
+    return reply.code(201).header("Cache-Control", "no-store").send(token);
+  });
+
+  app.delete("/api/admin/api-tokens/:id", async (req, reply) => {
+    const id = Number((req.params as { id: string }).id);
+    if (!Number.isSafeInteger(id) || id < 1) {
+      return reply.code(400).send({ error: "invalid token id" });
+    }
+    await prisma.apiToken.deleteMany({ where: { id, userId: req.user!.sub } });
+    return reply.code(204).send();
+  });
 
   app.get("/api/admin/folders", async () => {
     return prisma.libraryFolder.findMany({ orderBy: { addedAt: "asc" } });
@@ -76,11 +152,11 @@ export async function adminRoutes(app: FastifyInstance) {
 
   app.get("/api/admin/scan/status", async () => getScanStatus());
 
-  app.get("/api/admin/stats", async () => {
+  app.get("/api/admin/stats", async req => {
     const [albums, tracks, playlists] = await Promise.all([
       prisma.album.count(),
       prisma.track.count(),
-      prisma.playlist.count(),
+      prisma.playlist.count({ where: { userId: req.user!.sub } }),
     ]);
     return { albums, tracks, playlists };
   });

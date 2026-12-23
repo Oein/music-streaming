@@ -190,29 +190,31 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
               unawaited(settings.update(showLyricFurigana: value));
             },
           ),
-        ListTile(
-          leading: const Icon(Icons.upload_file),
-          title: const Text('Import LRC file'),
-          enabled: !busy,
-          onTap: busy
-              ? null
-              : () {
-                  Navigator.pop(sheetContext);
-                  unawaited(_importLyrics(api, track));
-                },
-        ),
-        ListTile(
-          leading: const Icon(Icons.manage_search),
-          title: const Text('Find lyrics online'),
-          enabled: !busy,
-          onTap: busy
-              ? null
-              : () {
-                  Navigator.pop(sheetContext);
-                  unawaited(_matchLyrics(api, track));
-                },
-        ),
-        if (_hasLyrics || disabled)
+        if (api.mayEditLyrics) ...[
+          ListTile(
+            leading: const Icon(Icons.upload_file),
+            title: const Text('Import LRC file'),
+            enabled: !busy,
+            onTap: busy
+                ? null
+                : () {
+                    Navigator.pop(sheetContext);
+                    unawaited(_importLyrics(api, track));
+                  },
+          ),
+          ListTile(
+            leading: const Icon(Icons.manage_search),
+            title: const Text('Find lyrics online'),
+            enabled: !busy,
+            onTap: busy
+                ? null
+                : () {
+                    Navigator.pop(sheetContext);
+                    unawaited(_matchLyrics(api, track));
+                  },
+          ),
+        ],
+        if (api.mayEditLyrics && (_hasLyrics || disabled))
           ListTile(
             leading: Icon(disabled ? Icons.refresh : Icons.delete_outline),
             title:

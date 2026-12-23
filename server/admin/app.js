@@ -1,6 +1,7 @@
 const $ = (id) => document.getElementById(id);
 let token = localStorage.getItem("token");
 let scanPoll = null;
+let revealedApiTokenId = null;
 
 // Supported audio extensions the server can index.
 const EXTENSIONS = ["mp3", "flac", "wav", "ogg", "m4a"];
@@ -45,6 +46,12 @@ function logout() {
   token = null;
   localStorage.removeItem("token");
   if (scanPoll) clearInterval(scanPoll);
+  $("userForm").reset();
+  $("userList").replaceChildren();
+  $("userStatus").textContent = "";
+  hideApiToken();
+  $("apiTokenList").replaceChildren();
+  $("apiTokenStatus").textContent = "";
   showApp(false);
 }
 
@@ -55,10 +62,11 @@ async function login() {
       method: "POST",
       body: JSON.stringify({ username: $("username").value, password: $("password").value }),
     });
+    $("password").value = "";
+    if (data.isAdmin === false) throw new Error("Administrator access required.");
     token = data.token;
     localStorage.setItem("token", token);
-    showApp(true);
-    refreshAll();
+    await openAdmin();
   } catch (e) {
     $("loginError").textContent = e.message;
   }
@@ -69,6 +77,50 @@ async function refreshStats() {
   $("statAlbums").textContent = s.albums;
   $("statTracks").textContent = s.tracks;
   $("statPlaylists").textContent = s.playlists;
+}
+
+async function refreshUsers() {
+  const session = token;
+  try {
+    const users = await api("/api/admin/users");
+    if (token !== session) return;
+    const list = $("userList");
+    list.replaceChildren();
+    for (const user of users) {
+      const row = document.createElement("li");
+      const name = document.createElement("span");
+      name.className = "entry-description";
+      name.textContent = user.username;
+      const role = document.createElement("span");
+      role.className = "muted";
+      role.textContent = user.isAdmin ? "Administrator" : "Member";
+      row.append(name, role);
+      list.append(row);
+    }
+  } catch (error) {
+    if (token === session) $("userStatus").textContent = error.message;
+  }
+}
+
+async function createUser(event) {
+  event.preventDefault();
+  const session = token;
+  $("createUser").disabled = true;
+  $("userStatus").textContent = "";
+  try {
+    const created = await api("/api/admin/users", {
+      method: "POST",
+      body: JSON.stringify({ username: $("newUsername").value, password: $("newPassword").value }),
+    });
+    if (token !== session) return;
+    $("userForm").reset();
+    $("userStatus").textContent = `Created ${created.username}. They can now sign in to the music app.`;
+    await refreshUsers();
+  } catch (error) {
+    if (token === session) $("userStatus").textContent = error.message;
+  } finally {
+    $("createUser").disabled = false;
+  }
 }
 
 // Extensions selected for a new folder (empty = all).
@@ -193,10 +245,109 @@ function pollScan() {
   }, 700);
 }
 
-function refreshAll() {
+function hideApiToken() {
+  revealedApiTokenId = null;
+  $("apiTokenSecret").value = "";
+  $("apiTokenReveal").classList.add("hidden");
+}
+
+async function refreshApiTokens() {
+  const session = token;
+  try {
+    const tokens = await api("/api/admin/api-tokens");
+    if (token !== session) return;
+    const list = $("apiTokenList");
+    list.replaceChildren();
+    for (const item of tokens) {
+      const row = document.createElement("li");
+      const description = document.createElement("div");
+      description.className = "entry-description";
+      const name = document.createElement("strong");
+      name.textContent = item.name;
+      const details = document.createElement("div");
+      details.className = "muted";
+      const permissions = ["Read library"];
+      if (item.writeLyrics) permissions.push("Write lyrics");
+      if (item.streamAudio) permissions.push("Read audio");
+      const expires = new Date(item.expiresAt);
+      const expiration = expires <= new Date() ? "Expired" : `Expires ${expires.toLocaleDateString()}`;
+      details.textContent = [...permissions, expiration].join(" · ");
+      description.append(name, details);
+
+      const revoke = document.createElement("button");
+      revoke.type = "button";
+      revoke.className = "secondary";
+      revoke.textContent = "Revoke";
+      revoke.setAttribute("aria-label", `Revoke ${item.name}`);
+      revoke.onclick = async () => {
+        revoke.disabled = true;
+        try {
+          await api(`/api/admin/api-tokens/${item.id}`, { method: "DELETE" });
+          if (token !== session) return;
+          if (revealedApiTokenId === item.id) hideApiToken();
+          $("apiTokenStatus").textContent = `${item.name} revoked.`;
+          await refreshApiTokens();
+        } catch (error) {
+          if (token === session) $("apiTokenStatus").textContent = error.message;
+        } finally {
+          revoke.disabled = false;
+        }
+      };
+      row.append(description, revoke);
+      list.append(row);
+    }
+  } catch (error) {
+    if (token === session) $("apiTokenStatus").textContent = error.message;
+  }
+}
+
+async function createApiToken(event) {
+  event.preventDefault();
+  const session = token;
+  $("apiTokenCreate").disabled = true;
+  $("apiTokenStatus").textContent = "";
+  try {
+    const created = await api("/api/admin/api-tokens", {
+      method: "POST",
+      body: JSON.stringify({
+        name: $("apiTokenName").value,
+        days: Number($("apiTokenDays").value),
+        writeLyrics: $("apiTokenWriteLyrics").checked,
+        streamAudio: $("apiTokenStreamAudio").checked,
+      }),
+    });
+    if (token !== session) return;
+    $("apiTokenForm").reset();
+    revealedApiTokenId = created.id;
+    $("apiTokenSecret").value = created.token;
+    $("apiTokenReveal").classList.remove("hidden");
+    $("apiTokenSecret").select();
+    await refreshApiTokens();
+  } catch (error) {
+    if (token === session) $("apiTokenStatus").textContent = error.message;
+  } finally {
+    $("apiTokenCreate").disabled = false;
+  }
+}
+
+async function copyApiToken() {
+  const secret = $("apiTokenSecret");
+  try {
+    await navigator.clipboard.writeText(secret.value);
+    if (secret.value) $("apiTokenStatus").textContent = "Token copied.";
+  } catch (_) {
+    secret.select();
+    $("apiTokenStatus").textContent = "Copy the selected token.";
+  }
+}
+
+async function openAdmin() {
+  await refreshStats();
+  showApp(true);
   renderAddExtensions();
-  refreshStats();
+  refreshUsers();
   refreshFolders();
+  refreshApiTokens();
   pollScan();
 }
 
@@ -207,10 +358,16 @@ $("loginForm").onsubmit = (e) => {
 $("logoutBtn").onclick = logout;
 $("addFolderBtn").onclick = addFolder;
 $("scanBtn").onclick = () => startScan(null);
+$("userForm").onsubmit = createUser;
+$("apiTokenForm").onsubmit = createApiToken;
+$("apiTokenCopy").onclick = copyApiToken;
+$("apiTokenHide").onclick = hideApiToken;
 
 if (token) {
-  showApp(true);
-  refreshAll();
+  openAdmin().catch((error) => {
+    logout();
+    $("loginError").textContent = error.message;
+  });
 } else {
   showApp(false);
 }

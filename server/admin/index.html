@@ -13,12 +13,20 @@
     main { max-width: 820px; margin: 0 auto; padding: 24px; }
     .card { background: #1d1f27; border: 1px solid #2a2d38; border-radius: 10px; padding: 18px; margin-bottom: 18px; }
     .card h2 { font-size: 15px; margin: 0 0 12px; color: #9aa4b2; text-transform: uppercase; letter-spacing: .04em; }
-    input, button { font: inherit; }
-    input[type=text], input[type=password] { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid #333747; background: #12131a; color: #e6e6e6; }
+    input, button, select { font: inherit; }
+    input[type=text], input[type=password], select { width: 100%; padding: 10px 12px; border-radius: 8px; border: 1px solid #333747; background: #12131a; color: #e6e6e6; }
     button { padding: 9px 16px; border-radius: 8px; border: none; background: #4f7cff; color: #fff; cursor: pointer; }
     button.secondary { background: #333747; }
     button:disabled { opacity: .5; cursor: default; }
     .row { display: flex; gap: 8px; align-items: center; }
+    .user-fields { display: grid; gap: 10px; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); margin: 12px 0; }
+    .user-fields label { display: grid; gap: 5px; }
+    .token-fields { flex-wrap: wrap; align-items: end; }
+    .token-name { flex: 1 1 200px; }
+    .token-field { display: grid; gap: 5px; }
+    .token-permissions { flex-wrap: wrap; margin: 12px 0; }
+    .token-secret { flex: 1 1 200px; min-width: 0; font-family: monospace; }
+    .entry-description { overflow-wrap: anywhere; min-width: 0; }
     ul { list-style: none; padding: 0; margin: 0; }
     li { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid #24262f; gap: 8px; }
     .muted { color: #8a91a0; font-size: 13px; }
@@ -58,6 +66,24 @@
         </div>
       </div>
 
+      <section class="card" aria-labelledby="usersHeading">
+        <h2 id="usersHeading">Users</h2>
+        <ul id="userList"></ul>
+        <form id="userForm">
+          <div class="user-fields">
+            <label>Username
+              <input id="newUsername" type="text" maxlength="64" autocomplete="off" required />
+            </label>
+            <label>Password
+              <input id="newPassword" type="password" minlength="12" maxlength="256" autocomplete="new-password" aria-describedby="newPasswordHint" required />
+              <span class="muted" id="newPasswordHint">At least 12 characters</span>
+            </label>
+          </div>
+          <button id="createUser" type="submit">Create user</button>
+        </form>
+        <p id="userStatus" class="muted" role="status"></p>
+      </section>
+
       <div class="card">
         <h2>Folders</h2>
         <ul id="folderList"></ul>
@@ -83,6 +109,42 @@
         <div class="progress"><div id="scanBar"></div></div>
         <div id="scanDetail" class="muted" style="margin-top: 8px;"></div>
       </div>
+
+      <section class="card" aria-labelledby="apiTokensHeading">
+        <h2 id="apiTokensHeading">API tokens</h2>
+        <p class="muted">Tokens can find tracks and read lyrics. Add permissions for the actions your tool needs.</p>
+        <form id="apiTokenForm" autocomplete="off">
+          <div class="row token-fields">
+            <label class="token-field token-name">Token name
+              <input id="apiTokenName" type="text" maxlength="80" required />
+            </label>
+            <label class="token-field">Expires in
+              <select id="apiTokenDays">
+                <option value="1">1 day</option>
+                <option value="7">7 days</option>
+                <option value="30" selected>30 days</option>
+                <option value="90">90 days</option>
+                <option value="365">365 days</option>
+              </select>
+            </label>
+          </div>
+          <div class="row token-permissions">
+            <label><input id="apiTokenWriteLyrics" type="checkbox" /> Upload or replace lyrics</label>
+            <label><input id="apiTokenStreamAudio" type="checkbox" /> Read audio</label>
+          </div>
+          <button id="apiTokenCreate" type="submit">Create token</button>
+        </form>
+        <div id="apiTokenReveal" class="hidden">
+          <p class="muted">Copy the token now. This is the only time the server returns it.</p>
+          <div class="row token-fields">
+            <input id="apiTokenSecret" class="token-secret" type="text" aria-label="New API token" readonly spellcheck="false" autocomplete="off" />
+            <button id="apiTokenCopy" class="secondary" type="button">Copy</button>
+            <button id="apiTokenHide" class="secondary" type="button">Hide</button>
+          </div>
+        </div>
+        <p id="apiTokenStatus" class="muted" role="status"></p>
+        <ul id="apiTokenList"></ul>
+      </section>
     </div>
   </main>
   <script src="app.js"></script>

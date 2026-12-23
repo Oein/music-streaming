@@ -12,8 +12,17 @@ import 'package:shared_preferences/shared_preferences.dart';
 class FakeApi extends ApiClient {
   final sent = <List<Map<String, dynamic>>>[];
   bool fail = false;
+  String? account = 'owner';
   @override
-  bool get isLoggedIn => true;
+  String? get accountKey => account;
+  @override
+  bool get isLoggedIn => account != null;
+
+  void switchAccount(String? value) {
+    account = value;
+    notifyListeners();
+  }
+
   @override
   Future<void> postListens(List<Map<String, dynamic>> events) async {
     if (fail) throw Exception('offline');
@@ -157,6 +166,28 @@ void main() {
       await t.flush(); // outbox emptied: nothing re-sent
       expect(api.sent.length, 1);
       t.dispose();
+    });
+
+    test('queued listens are uploaded only by the original account', () async {
+      final api = FakeApi()..fail = true;
+      final tracker = ListenTracker(api, deviceName: () => 'test');
+      addTearDown(tracker.dispose);
+      tracker.onTrack(7);
+      for (var seconds = 0; seconds <= 5; seconds++) {
+        tracker.onPosition(Duration(seconds: seconds), playing: true);
+      }
+      tracker.endCurrent();
+      await tracker.flush();
+
+      api.fail = false;
+      api.switchAccount('member');
+      await tracker.flush();
+      expect(api.sent, isEmpty);
+
+      api.switchAccount('owner');
+      await tracker.flush();
+      expect(api.sent.single.single['trackId'], 7);
+      expect(api.sent.single.single.containsKey('account'), isFalse);
     });
   });
 

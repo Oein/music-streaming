@@ -30,7 +30,7 @@ class ListenTracker {
   final Map<String, Map<String, dynamic>> _outbox = {};
   _Listen? _cur;
   Duration? _lastPos;
-  bool _flushing = false;
+  Future<void>? _activeFlush;
   bool _loaded = false;
   Timer? _timer;
   final _rand = Random();
@@ -47,14 +47,11 @@ class ListenTracker {
   }
 
   void _onAuthChanged() {
-    if (!api.isLoggedIn) {
-      // Listens belong to the account that made them: drop the open one, keep
-      // finished ones queued for when the same server is used again.
+    if (_cur?.accountKey != api.accountKey) {
       _cur = null;
       _lastPos = null;
-    } else {
-      flush();
     }
+    flush();
   }
 
   /// The track now loaded in the player (null when nothing is).
@@ -62,7 +59,10 @@ class ListenTracker {
     if (_cur?.trackId == trackId) return;
     _close();
     _lastPos = null;
-    if (trackId != null) _cur = _Listen(_newId(), trackId, DateTime.now());
+    final account = api.accountKey;
+    if (trackId != null && account != null) {
+      _cur = _Listen(_newId(), trackId, DateTime.now(), account);
+    }
   }
 
   /// Every position update from the player.
@@ -78,7 +78,7 @@ class ListenTracker {
         cur.seconds >= _minSeconds) {
       final id = cur.trackId;
       _close();
-      _cur = _Listen(_newId(), id, DateTime.now());
+      _cur = _Listen(_newId(), id, DateTime.now(), cur.accountKey);
       return;
     }
     if (!playing) return;
@@ -109,6 +109,7 @@ class ListenTracker {
   void _stage(_Listen l) {
     l.savedSeconds = l.seconds;
     _outbox[l.clientId] = {
+      'account': l.accountKey,
       'clientId': l.clientId,
       'trackId': l.trackId,
       'day': _day(l.startedAt),
@@ -120,20 +121,43 @@ class ListenTracker {
   }
 
   /// Uploads everything in the outbox. Safe to call any time.
-  Future<void> flush() async {
-    if (_flushing || !api.isLoggedIn) return;
+  Future<void> flush() {
+    final active = _activeFlush;
+    if (active != null) return active;
+    final account = api.accountKey;
+    if (account == null) return Future.value();
+    final run = _flushAccount(account).whenComplete(() {
+      _activeFlush = null;
+      if (api.accountKey != account) unawaited(flush());
+    });
+    _activeFlush = run;
+    return run;
+  }
+
+  Future<void> _flushAccount(String account) async {
     if (!_loaded) await _load();
+    if (api.accountKey != account) return;
     // Include the open listen so long tracks show up before they finish.
     final cur = _cur;
     if (cur != null &&
+        cur.accountKey == account &&
         cur.seconds >= _minSeconds &&
         cur.seconds > cur.savedSeconds) {
       _stage(cur);
     }
-    if (_outbox.isEmpty) return;
-    _flushing = true;
+    // Outbox entries from single-account installs belong to the administrator.
+    final batch = <String, Map<String, dynamic>>{};
+    for (final entry in _outbox.entries) {
+      final event = entry.value;
+      if (event['account'] == null && api.mayEditLyrics) {
+        event['account'] = account;
+      }
+      if (event['account'] == account) {
+        batch[entry.key] = Map.of(event)..remove('account');
+      }
+    }
+    if (batch.isEmpty) return;
     try {
-      final batch = Map.of(_outbox);
       await api.postListens(batch.values.toList());
       // Drop what was sent, unless it grew meanwhile or is still open.
       batch.forEach((id, sent) {
@@ -147,8 +171,6 @@ class ListenTracker {
       await _save();
     } catch (e) {
       debugPrint('listen upload failed (will retry): $e');
-    } finally {
-      _flushing = false;
     }
   }
 
@@ -192,7 +214,8 @@ class _Listen {
   final String clientId;
   final int trackId;
   final DateTime startedAt;
+  final String accountKey;
   double seconds = 0;
   double savedSeconds = 0;
-  _Listen(this.clientId, this.trackId, this.startedAt);
+  _Listen(this.clientId, this.trackId, this.startedAt, this.accountKey);
 }

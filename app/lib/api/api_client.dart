@@ -31,10 +31,31 @@ class ApiClient extends ChangeNotifier {
   static const _storage = FlutterSecureStorage();
   String? _baseUrl;
   String? _token;
+  Map<String, dynamic> _sessionClaims = const {};
 
   String? get baseUrl => _baseUrl;
   String? get token => _token;
   bool get isLoggedIn => _token != null && _baseUrl != null;
+  String? get accountKey {
+    final id = _sessionClaims['sub'];
+    return isLoggedIn && id is int ? jsonEncode([_baseUrl, id]) : null;
+  }
+
+  // Older single-account servers do not include the role in their tokens.
+  bool get mayEditLyrics => _sessionClaims['isAdmin'] != false;
+
+  void _setSessionToken(String? value) {
+    _token = value;
+    _sessionClaims = const {};
+    // Claims are used only to partition local state and show app controls.
+    final parts = value?.split('.');
+    if (parts?.length != 3) return;
+    try {
+      _sessionClaims = jsonDecode(
+              utf8.decode(base64Url.decode(base64Url.normalize(parts![1]))))
+          as Map<String, dynamic>;
+    } catch (_) {}
+  }
 
   Future<String?> _read(String key) async {
     try {
@@ -68,7 +89,7 @@ class ApiClient extends ChangeNotifier {
 
   Future<void> loadSession() async {
     _baseUrl = await _read('baseUrl');
-    _token = await _read('token');
+    _setSessionToken(await _read('token'));
     notifyListeners();
   }
 
@@ -84,14 +105,14 @@ class ApiClient extends ChangeNotifier {
     }
     final data = jsonDecode(res.body) as Map<String, dynamic>;
     _baseUrl = normalized;
-    _token = data['token'] as String;
+    _setSessionToken(data['token'] as String);
     await _write('baseUrl', _baseUrl);
     await _write('token', _token);
     notifyListeners();
   }
 
   Future<void> logout() async {
-    _token = null;
+    _setSessionToken(null);
     await _write('token', null);
     notifyListeners();
   }
@@ -102,9 +123,10 @@ class ApiClient extends ChangeNotifier {
       };
 
   Future<dynamic> _get(String path) async {
+    final session = _token;
     final res = await http.get(Uri.parse('$_baseUrl$path'), headers: _headers);
     if (res.statusCode == 401) {
-      await logout();
+      if (_token == session) await logout();
       throw Exception('Session expired');
     }
     if (res.statusCode != 200)
