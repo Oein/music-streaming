@@ -26,6 +26,7 @@ class LyricsView extends StatefulWidget {
     this.onMenu,
     this.api,
     this.fontScale = 1,
+    this.lineSpacing = 1,
     this.centerY,
     this.contextLines = -1,
     this.estimateTiming = false,
@@ -40,6 +41,8 @@ class LyricsView extends StatefulWidget {
   final VoidCallback? onMenu;
   final ApiClient? api;
   final double fontScale;
+  // Multiplies the gap between lyric lines, not between wrapped rows of one.
+  final double lineSpacing;
   // The screen midpoint expressed in this viewport's coordinates.
   final double? centerY;
   final int contextLines;
@@ -159,6 +162,7 @@ class _LyricsViewState extends State<LyricsView>
       _previousSize = null;
     }
     if (oldWidget.fontScale != widget.fontScale ||
+        oldWidget.lineSpacing != widget.lineSpacing ||
         oldWidget.centerY != widget.centerY) {
       _previousSize = null;
     }
@@ -458,8 +462,9 @@ class _LyricsViewState extends State<LyricsView>
                             Padding(
                               key: _rows[i],
                               padding: EdgeInsets.only(
-                                  bottom:
-                                      TossPanelLyricsMotion.lineGap * scale),
+                                  bottom: TossPanelLyricsMotion.lineGap *
+                                      widget.lineSpacing *
+                                      scale),
                               child: moveRow(
                                 i,
                                 _buildLine(
@@ -528,7 +533,7 @@ class _LyricsViewState extends State<LyricsView>
       child: line,
       builder: (context, child) {
         final height = (TossPanelLyricsMotion.interludeRowHeight +
-                TossPanelLyricsMotion.lineGap) *
+                TossPanelLyricsMotion.lineGap * widget.lineSpacing) *
             scale *
             _gap.value;
         final anchor = TossPanelLyricsMotion.anchorTop(height, 0, _gap.value);

@@ -37,6 +37,7 @@ void main() {
       volume: 0.4,
       showLyricsByDefault: false,
       lyricsFontScale: 1.2,
+      lyricsLineSpacing: 2,
       lyricsFullscreenDelay: 10,
       estimateLyricTiming: true,
       showLyricFurigana: false,
@@ -50,6 +51,7 @@ void main() {
     expect(b.volume, 0.4);
     expect(b.showLyricsByDefault, isFalse);
     expect(b.lyricsFontScale, 1.2);
+    expect(b.lyricsLineSpacing, 2);
     expect(b.lyricsFullscreenDelay, 10);
     expect(b.estimateLyricTiming, isTrue);
     expect(b.showLyricFurigana, isFalse);
@@ -181,6 +183,29 @@ void main() {
     await tester.pump();
     await tester.sendKeyEvent(LogicalKeyboardKey.space);
     expect(player.toggles, 1);
+
+    // Routes pushed over home, such as Now Playing, get the shortcut too.
+    final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+    navigator.push(MaterialPageRoute<void>(
+      builder: (_) => Scaffold(
+        body: TextButton(onPressed: () {}, child: const Text('Pushed')),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    expect(player.toggles, 2);
+    Focus.of(tester.element(find.text('Pushed'))).requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    expect(player.toggles, 3);
+
+    // Back on home with nothing in particular focused.
+    navigator.pop();
+    await tester.pumpAndSettle();
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    expect(player.toggles, 4);
     await tester.pumpWidget(const SizedBox.shrink());
   }, variant: TargetPlatformVariant({TargetPlatform.macOS}));
 }

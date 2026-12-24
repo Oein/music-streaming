@@ -299,6 +299,39 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  testWidgets('portrait lyrics keep the controls off the bottom edge',
+      (tester) async {
+    double gap() => 820 - tester.getRect(find.text('0:55')).bottom;
+    await _mount(tester, lrc: '[00:00.00]A lyric');
+    await tester.pumpAndSettle();
+    final immersive = gap();
+    expect(immersive, inInclusiveRange(40, 60));
+
+    // A home indicator's inset is part of the gap rather than added to it.
+    tester.view.padding = const FakeViewPadding(bottom: 30);
+    await tester.pumpAndSettle();
+    expect(gap(), closeTo(immersive, 1));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('line spacing widens the gap and keeps the current line centered',
+      (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final settings = SettingsService();
+    await _mount(tester,
+        lrc: '[00:00.00]One\n[00:20.00]Two', settings: settings);
+    await tester.pumpAndSettle();
+    double distance() =>
+        tester.getCenter(find.text('Two')).dy -
+        tester.getCenter(find.text('One')).dy;
+    final normal = distance();
+    await settings.update(lyricsLineSpacing: 3);
+    await tester.pumpAndSettle();
+    expect(distance(), greaterThan(normal + 10));
+    expect(tester.getCenter(find.text('One')).dy, closeTo(410, 1));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('cover switches between lyrics and album with a transition',
       (tester) async {
     await _mount(tester, lrc: '[00:00.00]A lyric');

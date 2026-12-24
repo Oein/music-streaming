@@ -6,6 +6,7 @@ import '../settings/settings_service.dart';
 import '../update/update_dialog.dart';
 import '../update/update_service.dart';
 import '../widgets/safe_sides.dart';
+import '../widgets/snap_slider.dart';
 
 enum _Section {
   playback('Playback', Icons.play_circle_outline),
@@ -175,11 +176,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
           value: s.showLyricsByDefault,
           onChanged: (value) => s.update(showLyricsByDefault: value),
         ),
-        _choice(
-          'Lyrics text size',
-          s.lyricsFontScale,
-          {0.85: 'Small', 1.0: 'Default', 1.2: 'Large'},
-          (value) => s.update(lyricsFontScale: value),
+        SnapSlider(
+          label: 'Lyrics text size',
+          value: s.lyricsFontScale,
+          marks: {0.85: 'S', 1.0: 'M', 1.2: 'L'},
+          onChanged: (value) => s.update(lyricsFontScale: value),
+        ),
+        SnapSlider(
+          label: 'Lyrics line spacing',
+          value: s.lyricsLineSpacing,
+          marks: {
+            0.5: 'Tight',
+            1.0: 'Default',
+            2.0: 'Wide',
+            3.0: 'Extra wide'
+          },
+          onChanged: (value) => s.update(lyricsLineSpacing: value),
         ),
         _choice(
           'Lines above and below',

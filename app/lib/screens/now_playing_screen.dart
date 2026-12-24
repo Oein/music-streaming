@@ -553,6 +553,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                                     offsetMs: offsetMs,
                                     split: canSplit,
                                     centerY: size.height / 2 - safe.top,
+                                    safeBottom: safe.bottom,
                                     onCoverTap: _toggleLyrics,
                                     onLyricsMenu: () =>
                                         _showLyricsMenu(api, track),
@@ -710,6 +711,7 @@ class _LyricsLayout extends StatelessWidget {
     required this.offsetMs,
     required this.split,
     required this.centerY,
+    required this.safeBottom,
     required this.onCoverTap,
     required this.onLyricsMenu,
   });
@@ -721,6 +723,8 @@ class _LyricsLayout extends StatelessWidget {
   final int offsetMs;
   final bool split;
   final double centerY;
+  // Bottom inset already applied by the surrounding SafeArea.
+  final double safeBottom;
   final VoidCallback onCoverTap;
   final VoidCallback onLyricsMenu;
 
@@ -730,6 +734,7 @@ class _LyricsLayout extends StatelessWidget {
         SettingsService,
         ({
           double fontScale,
+          double lineSpacing,
           int contextLines,
           bool estimate,
           bool showFurigana,
@@ -738,6 +743,7 @@ class _LyricsLayout extends StatelessWidget {
         })>(
       (settings) => (
         fontScale: settings.lyricsFontScale,
+        lineSpacing: settings.lyricsLineSpacing,
         contextLines: settings.lyricsContextLines,
         estimate: settings.estimateLyricTiming,
         showFurigana: settings.showLyricFurigana,
@@ -758,6 +764,7 @@ class _LyricsLayout extends StatelessWidget {
         onMenu: onLyricsMenu,
         api: api,
         fontScale: presentation.fontScale,
+        lineSpacing: presentation.lineSpacing,
         centerY: centerY - headerSpace,
         contextLines: presentation.contextLines,
         estimateTiming: presentation.estimate,
@@ -790,9 +797,13 @@ class _LyricsLayout extends StatelessWidget {
 
       final wide = width >= 700 || (width >= 480 && width > height * 1.25);
       final padding = (width * 0.045).clamp(12.0, wide ? 56.0 : 28.0);
+      // Immersive mode reports no bottom inset on Android, so keep the controls
+      // off the screen edge ourselves; a home indicator counts towards the gap.
+      final bottom = wide
+          ? 16.0
+          : math.max(10.0, (height * 0.05).clamp(10.0, 44.0) - safeBottom);
       return Padding(
-        padding:
-            EdgeInsets.fromLTRB(padding, headerSpace, padding, wide ? 16 : 10),
+        padding: EdgeInsets.fromLTRB(padding, headerSpace, padding, bottom),
         child: Flex(
           direction: wide ? Axis.horizontal : Axis.vertical,
           children: [

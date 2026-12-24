@@ -157,6 +157,21 @@ class _MusicAppState extends State<MusicApp> {
     super.dispose();
   }
 
+  KeyEventResult _onKeyEvent(FocusNode _, KeyEvent event) {
+    const shortcut = SingleActivator(LogicalKeyboardKey.space);
+    if (!shortcut.accepts(event, HardwareKeyboard.instance)) {
+      return KeyEventResult.ignored;
+    }
+    // Let Flutter forward Space to text input when an editor has focus.
+    final focusedContext = FocusManager.instance.primaryFocus?.context;
+    if (focusedContext?.findAncestorWidgetOfExactType<EditableText>() != null) {
+      return KeyEventResult.ignored;
+    }
+    final player = context.read<PlayerService>();
+    if (player.currentTrack != null) player.togglePlay();
+    return KeyEventResult.handled;
+  }
+
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -169,6 +184,13 @@ class _MusicAppState extends State<MusicApp> {
           seedColor: const Color(0xFF4F7CFF),
           brightness: Brightness.dark,
         ),
+      ),
+      // Wraps the Navigator so the shortcut also works on pushed routes such as
+      // Now Playing, not just the home route.
+      builder: (_, child) => Focus(
+        canRequestFocus: false,
+        onKeyEvent: _onKeyEvent,
+        child: child!,
       ),
       home: Consumer<ApiClient>(
         builder: (context, api, _) {
@@ -185,29 +207,7 @@ class _MusicAppState extends State<MusicApp> {
             });
           }
           if (!api.isLoggedIn) _wasLoggedIn = false;
-          final content =
-              api.isLoggedIn ? const HomeScreen() : const LoginScreen();
-          return Focus(
-            autofocus: true,
-            onKeyEvent: (_, event) {
-              const shortcut = SingleActivator(LogicalKeyboardKey.space);
-              if (!shortcut.accepts(event, HardwareKeyboard.instance)) {
-                return KeyEventResult.ignored;
-              }
-              // Let Flutter forward Space to text input when an editor has focus.
-              final focusedContext =
-                  FocusManager.instance.primaryFocus?.context;
-              if (focusedContext
-                      ?.findAncestorWidgetOfExactType<EditableText>() !=
-                  null) {
-                return KeyEventResult.ignored;
-              }
-              final player = context.read<PlayerService>();
-              if (player.currentTrack != null) player.togglePlay();
-              return KeyEventResult.handled;
-            },
-            child: content,
-          );
+          return api.isLoggedIn ? const HomeScreen() : const LoginScreen();
         },
       ),
     );

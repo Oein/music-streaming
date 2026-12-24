@@ -31,6 +31,7 @@ class SettingsService extends ChangeNotifier {
   bool forceAac = false;
   bool showLyricsByDefault = true;
   double lyricsFontScale = 1;
+  double lyricsLineSpacing = 1;
   int lyricsContextLines = -1;
   int lyricsFullscreenDelay = 0;
   bool estimateLyricTiming = false;
@@ -85,6 +86,9 @@ class SettingsService extends ChangeNotifier {
         lyricsFontScale =
             (j['lyricsFontScale'] as num?)?.toDouble().clamp(0.85, 1.2) ??
                 lyricsFontScale;
+        lyricsLineSpacing =
+            (j['lyricsLineSpacing'] as num?)?.toDouble().clamp(0.5, 3.0) ??
+                lyricsLineSpacing;
         lyricsContextLines =
             (j['lyricsContextLines'] as int?) ?? lyricsContextLines;
         lyricsFullscreenDelay =
@@ -129,6 +133,7 @@ class SettingsService extends ChangeNotifier {
           'forceAac': forceAac,
           'showLyricsByDefault': showLyricsByDefault,
           'lyricsFontScale': lyricsFontScale,
+          'lyricsLineSpacing': lyricsLineSpacing,
           'lyricsContextLines': lyricsContextLines,
           'lyricsFullscreenDelay': lyricsFullscreenDelay,
           'estimateLyricTiming': estimateLyricTiming,
@@ -156,6 +161,7 @@ class SettingsService extends ChangeNotifier {
     bool? forceAac,
     bool? showLyricsByDefault,
     double? lyricsFontScale,
+    double? lyricsLineSpacing,
     int? lyricsContextLines,
     int? lyricsFullscreenDelay,
     bool? estimateLyricTiming,
@@ -187,6 +193,8 @@ class SettingsService extends ChangeNotifier {
     this.showLyricsByDefault = showLyricsByDefault ?? this.showLyricsByDefault;
     this.lyricsFontScale =
         lyricsFontScale?.clamp(0.85, 1.2) ?? this.lyricsFontScale;
+    this.lyricsLineSpacing =
+        lyricsLineSpacing?.clamp(0.5, 3.0) ?? this.lyricsLineSpacing;
     this.lyricsContextLines = lyricsContextLines ?? this.lyricsContextLines;
     this.lyricsFullscreenDelay =
         lyricsFullscreenDelay ?? this.lyricsFullscreenDelay;
