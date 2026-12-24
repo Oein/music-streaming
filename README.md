@@ -92,6 +92,22 @@ flutter run -d chrome         # or: -d macos / an Android or iOS device
 On first launch, enter the server URL (use your machine's LAN IP for phones,
 e.g. `http://192.168.0.10:4300`) and your admin credentials.
 
+### Updates
+
+The app checks this repository's latest GitHub release at launch and every six
+hours, and announces a newer version on the home screen, where it stays in the
+⋮ menu. **Settings → Updates** checks on demand and turns automatic checks off.
+
+| Platform | What "Update" does |
+| --- | --- |
+| Android | Downloads `music.apk`, verifies its SHA-256 and opens the system installer |
+| macOS | Downloads `MusicPlayer.dmg`, verifies it, replaces the app and restarts it |
+| iOS | Opens the release page; the unsigned IPA has to be sideloaded again |
+| Web | Compares itself with the deployed build and reloads the page |
+
+The macOS release runs outside the App Sandbox, because a sandboxed app can't
+replace itself. Data from 0.4.7 and earlier is moved over on first launch.
+
 ### Remote control
 Each running app registers as a device on the hub. In **Now Playing**, tap the
 devices icon to pick a target: "This device" plays locally; picking another

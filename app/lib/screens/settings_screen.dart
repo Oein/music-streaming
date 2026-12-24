@@ -3,13 +3,16 @@ import 'package:provider/provider.dart';
 
 import '../cache/audio_cache_service.dart';
 import '../settings/settings_service.dart';
+import '../update/update_dialog.dart';
+import '../update/update_service.dart';
 import '../widgets/safe_sides.dart';
 
 enum _Section {
   playback('Playback', Icons.play_circle_outline),
   lyrics('Lyrics', Icons.lyrics_outlined),
   library('Library', Icons.library_music_outlined),
-  cache('Cache', Icons.storage_outlined);
+  cache('Cache', Icons.storage_outlined),
+  updates('Updates', Icons.system_update_outlined);
 
   const _Section(this.label, this.icon);
   final String label;
@@ -120,6 +123,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _Section.lyrics => _lyrics(settings),
         _Section.library => _library(settings),
         _Section.cache => _cache(settings),
+        _Section.updates => _updates(settings),
       };
 
   List<Widget> _playback(SettingsService s) => [
@@ -369,6 +373,39 @@ class _SettingsScreenState extends State<SettingsScreen> {
             'Changing preload or cache settings restarts the current playback.',
             style: TextStyle(color: Colors.grey, fontSize: 12),
           ),
+        ),
+      ];
+
+  List<Widget> _updates(SettingsService s) => [
+        Builder(builder: (context) {
+          final updates = context.watch<UpdateService>();
+          final update = updates.available;
+          return ListTile(
+            title: Text(update == null
+                ? 'Check for updates'
+                : 'Version ${update.version} is available'),
+            subtitle: Text(switch (updates.status) {
+              UpdateStatus.checking => 'Checking…',
+              UpdateStatus.downloading =>
+                'Downloading… ${(updates.progress * 100).round()}%',
+              UpdateStatus.installing => 'Installing…',
+              UpdateStatus.idle => updates.error ??
+                  [
+                    'Current version: ${updates.currentVersion ?? 'unknown'}',
+                    if (updates.checked && update == null) 'Up to date',
+                  ].join(' · '),
+            }),
+            trailing: Icon(
+                update == null ? Icons.refresh : Icons.system_update_outlined),
+            onTap: () =>
+                update == null ? updates.check() : showUpdateDialog(context),
+          );
+        }),
+        SwitchListTile(
+          title: const Text('Check automatically'),
+          subtitle: const Text('Look for a new version while the app is open'),
+          value: s.autoCheckUpdates,
+          onChanged: (v) => s.update(autoCheckUpdates: v),
         ),
       ];
 }

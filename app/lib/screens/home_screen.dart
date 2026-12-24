@@ -11,6 +11,8 @@ import 'settings_screen.dart';
 import 'stats_screen.dart';
 import '../remote/device_picker.dart';
 import '../remote/remote_service.dart';
+import '../update/update_dialog.dart';
+import '../update/update_service.dart';
 import '../widgets/mini_player.dart';
 import '../widgets/safe_sides.dart';
 
@@ -23,6 +25,38 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int _index = 0;
+  late final UpdateService _updates = context.read<UpdateService>();
+  // Version already announced since launch, so each one interrupts only once.
+  static String? _announced;
+
+  @override
+  void initState() {
+    super.initState();
+    _updates.addListener(_announceUpdate);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _announceUpdate());
+  }
+
+  @override
+  void dispose() {
+    _updates.removeListener(_announceUpdate);
+    super.dispose();
+  }
+
+  void _announceUpdate() {
+    final version = _updates.available?.version;
+    if (!mounted || version == null || version == _announced) return;
+    _announced = version;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text('Version $version is available'),
+      duration: const Duration(seconds: 8),
+      action: SnackBarAction(
+        label: 'Update',
+        onPressed: () {
+          if (mounted) showUpdateDialog(context);
+        },
+      ),
+    ));
+  }
 
   static const _tabs = [AlbumsScreen(), TracksScreen(), PlaylistsScreen()];
   static const _destinations = [
@@ -36,6 +70,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final isWide = MediaQuery.of(context).size.width >= 720;
 
     final settings = context.watch<SettingsService>();
+    final update = context.watch<UpdateService>().available;
     final actions = [
       IconButton(
         icon: const Icon(Icons.search),
@@ -96,8 +131,14 @@ class _HomeScreenState extends State<HomeScreen> {
         );
       }),
       PopupMenuButton<String>(
+        icon: Badge(
+          isLabelVisible: update != null,
+          child: Icon(Icons.adaptive.more),
+        ),
         onSelected: (v) {
-          if (v == 'stats') {
+          if (v == 'update') {
+            showUpdateDialog(context);
+          } else if (v == 'stats') {
             Navigator.push(context,
                 MaterialPageRoute(builder: (_) => const StatsScreen()));
           } else if (v == 'settings') {
@@ -106,10 +147,13 @@ class _HomeScreenState extends State<HomeScreen> {
             context.read<ApiClient>().logout();
           }
         },
-        itemBuilder: (context) => const [
-          PopupMenuItem(value: 'stats', child: Text('Listening stats')),
-          PopupMenuItem(value: 'settings', child: Text('Settings')),
-          PopupMenuItem(value: 'logout', child: Text('Logout')),
+        itemBuilder: (context) => [
+          if (update != null)
+            PopupMenuItem(
+                value: 'update', child: Text('Update to ${update.version}')),
+          const PopupMenuItem(value: 'stats', child: Text('Listening stats')),
+          const PopupMenuItem(value: 'settings', child: Text('Settings')),
+          const PopupMenuItem(value: 'logout', child: Text('Logout')),
         ],
       ),
     ];

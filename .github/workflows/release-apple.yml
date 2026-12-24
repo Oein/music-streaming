@@ -13,6 +13,7 @@
 # Neither artifact is signed with an Apple developer certificate:
 # - DMG: ad-hoc signed. After downloading, macOS quarantines it; run
 #   `xattr -cr /Applications/musicplayer.app` once after copying it over.
+#   Updates installed from inside the app don't need this.
 # - IPA: unsigned. Re-sign on install with a sideloading tool
 #   (AltStore, Sideloadly, ...).
 name: Release (macOS / iOS)

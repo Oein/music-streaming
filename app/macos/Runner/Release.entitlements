@@ -4,8 +4,9 @@
 <dict>
 	<key>com.apple.security.files.user-selected.read-only</key>
 	<true/>
+	<!-- Off so the app can replace itself when updating (lib/update). -->
 	<key>com.apple.security.app-sandbox</key>
-	<true/>
+	<false/>
 	<key>com.apple.security.network.client</key>
 	<true/>
 </dict>

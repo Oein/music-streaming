@@ -13,6 +13,10 @@
 # - DMG, IPA 는 macOS 가 필요하므로 GitHub Release(v* 태그로
 #   .github/workflows/release-apple.yml 이 만든 것)에서 받아 올린다.
 #   기본은 최신 릴리스, RELEASE_TAG=v0.2.0 처럼 지정 가능.
+# - 앱 내 업데이트(app/lib/update)는 GitHub 최신 릴리스에 붙은 파일을 받으므로,
+#   APK 도 같은 버전의 릴리스에 올려야 Android 앱이 새 버전을 알아챈다.
+#   apk/all 이 끝에 자동으로 올리고, 릴리스가 아직 없으면 Apple 빌드가 끝난 뒤
+#   release-apk 로 따로 올린다. APK 는 항상 같은 키로 서명해야 업데이트된다.
 # - 덮어쓰기 전에 기존 web 은 web.bak-<날짜-시각>, 다운로드는 *.prev 로 남긴다.
 #
 # 볼륨 디렉터리는 root 소유라 publix 쪽 rsync 는 sudo 로 실행하고, 파일은
@@ -20,7 +24,7 @@
 #
 # 앱 기본 서버 URL 은 app/lib/config/server_url.dart(gitignore)에서 읽는다.
 #
-# 사용: ./scripts/deploy.sh [web|apk|apple|all]
+# 사용: ./scripts/deploy.sh [web|apk|apple|release-apk|all]
 # ---------------------------------------------------------------------------
 set -euo pipefail
 
@@ -79,6 +83,24 @@ build_apk() {
   echo "APK → publix downloads 배포 완료"
 }
 
+# 빌드해 둔 APK 를 같은 버전의 GitHub Release 에 첨부한다.
+release_apk() {
+  local tag="v$(sed -n 's/^version: *\([^+ ]*\).*/\1/p' "$APP_DIR/pubspec.yaml")"
+  if ! gh release view "$tag" -R "$GH_REPO" >/dev/null 2>&1; then
+    echo "릴리스 $tag 가 아직 없습니다. 생성된 뒤 '$0 release-apk' 를 실행해야 Android 앱 내 업데이트가 동작합니다." >&2
+    return
+  fi
+  local built
+  built="v$("$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/aapt2" dump badging "$STAGE/music.apk" \
+    | sed -n "s/.*versionName='\([^']*\)'.*/\1/p" | head -1)"
+  if [[ "$built" != "$tag" ]]; then
+    echo "$STAGE/music.apk 는 $built 인데 pubspec 은 $tag 입니다. 먼저 '$0 apk' 로 빌드하세요." >&2
+    return 1
+  fi
+  gh release upload "$tag" "$STAGE/music.apk" --clobber -R "$GH_REPO"
+  echo "APK → GitHub Release $tag 첨부 완료"
+}
+
 fetch_apple() {
   echo "== DMG/IPA (GitHub Release ${RELEASE_TAG:-latest}) =="
   rm -f "$STAGE/MusicPlayer.dmg" "$STAGE/MusicPlayer.ipa"
@@ -90,8 +112,9 @@ fetch_apple() {
 
 case "${1:-all}" in
   web)               build_web ;;
-  apk)               build_apk ;;
+  apk)               build_apk; release_apk ;;
+  release-apk)       release_apk ;;
   apple|macos|dmg|ios|ipa) fetch_apple ;;
-  all)               build_web; build_apk; fetch_apple ;;
-  *) echo "usage: $0 [web|apk|apple|all]"; exit 1 ;;
+  all)               build_web; build_apk; fetch_apple; release_apk ;;
+  *) echo "usage: $0 [web|apk|apple|release-apk|all]"; exit 1 ;;
 esac

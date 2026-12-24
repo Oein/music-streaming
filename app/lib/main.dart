@@ -13,6 +13,8 @@ import 'remote/device_identity.dart';
 import 'cache/audio_cache_service.dart';
 import 'favorites/favorites_service.dart';
 import 'settings/settings_service.dart';
+import 'update/sandbox_migration.dart';
+import 'update/update_service.dart';
 import 'screens/login_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/settings_screen.dart';
@@ -56,6 +58,8 @@ Future<void> main() async {
     }
   }
 
+  await migrateFromMacSandbox();
+
   final api = ApiClient();
   await api.loadSession();
   DeviceIdentity identity;
@@ -70,6 +74,8 @@ Future<void> main() async {
   final favorites = FavoritesService(api);
   final audioCache = AudioCacheService(api, settings);
   await audioCache.init();
+
+  final updates = UpdateService(settings)..start();
 
   final player = PlayerService(api, remote, settings, audioCache,
       audioHandler: audioHandler);
@@ -99,6 +105,7 @@ Future<void> main() async {
         ChangeNotifierProvider.value(value: favorites),
         ChangeNotifierProvider.value(value: audioCache),
         ChangeNotifierProvider.value(value: player),
+        ChangeNotifierProvider.value(value: updates),
       ],
       child: MusicApp(identity: identity),
     ),

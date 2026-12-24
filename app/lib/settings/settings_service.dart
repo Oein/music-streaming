@@ -37,6 +37,7 @@ class SettingsService extends ChangeNotifier {
   bool showLyricFurigana = true;
   String lyricsPronunciation = 'none';
   String lyricsTranslation = '';
+  bool autoCheckUpdates = true;
 
   final Map<String, int> _lyricsOffsets = {};
 
@@ -98,6 +99,7 @@ class SettingsService extends ChangeNotifier {
         }
         lyricsTranslation =
             (j['lyricsTranslation'] as String?) ?? lyricsTranslation;
+        autoCheckUpdates = (j['autoCheckUpdates'] as bool?) ?? autoCheckUpdates;
         final offsets = j['lyricsOffsets'];
         if (offsets is Map<String, dynamic>) {
           for (final entry in offsets.entries) {
@@ -133,6 +135,7 @@ class SettingsService extends ChangeNotifier {
           'showLyricFurigana': showLyricFurigana,
           'lyricsPronunciation': lyricsPronunciation,
           'lyricsTranslation': lyricsTranslation,
+          'autoCheckUpdates': autoCheckUpdates,
           'lyricsOffsets': _lyricsOffsets,
         }),
       );
@@ -159,6 +162,7 @@ class SettingsService extends ChangeNotifier {
     bool? showLyricFurigana,
     String? lyricsPronunciation,
     String? lyricsTranslation,
+    bool? autoCheckUpdates,
   }) async {
     var playbackChanged = false;
     var formatChanged = false;
@@ -190,6 +194,7 @@ class SettingsService extends ChangeNotifier {
     this.showLyricFurigana = showLyricFurigana ?? this.showLyricFurigana;
     this.lyricsPronunciation = lyricsPronunciation ?? this.lyricsPronunciation;
     this.lyricsTranslation = lyricsTranslation ?? this.lyricsTranslation;
+    this.autoCheckUpdates = autoCheckUpdates ?? this.autoCheckUpdates;
     await _save();
     notifyListeners();
     if (playbackChanged) _playbackConfigListeners.forEach((f) => f());

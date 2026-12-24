@@ -9,6 +9,7 @@ import 'package:musicplayer/main.dart';
 import 'package:musicplayer/remote/device_identity.dart';
 import 'package:musicplayer/screens/settings_screen.dart';
 import 'package:musicplayer/settings/settings_service.dart';
+import 'package:musicplayer/update/update_service.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -83,6 +84,7 @@ void main() {
         ChangeNotifierProvider(create: (_) => settings),
         ChangeNotifierProvider(
             create: (_) => AudioCacheService(ApiClient(), settings)),
+        ChangeNotifierProvider(create: (_) => UpdateService(settings)),
       ],
       child: MaterialApp(
           navigatorKey: navigator, home: const Scaffold(body: Text('Home'))),
@@ -124,6 +126,7 @@ void main() {
         ChangeNotifierProvider(create: (_) => api),
         ChangeNotifierProvider(create: (_) => settings),
         ChangeNotifierProvider(create: (_) => AudioCacheService(api, settings)),
+        ChangeNotifierProvider(create: (_) => UpdateService(settings)),
       ],
       child: MusicApp(identity: DeviceIdentity('test', 'Mac')),
     ));
