@@ -16,6 +16,7 @@ import '../lib/screens/now_playing_screen.dart';
 import '../lib/settings/settings_service.dart';
 import '../lib/widgets/karaoke_line.dart';
 import '../lib/widgets/lyrics_view.dart';
+import '../lib/widgets/mini_player.dart';
 
 class _Api extends ApiClient {
   _Api(this.lrc);
@@ -144,6 +145,7 @@ Future<void> _mount(WidgetTester tester,
     SettingsService? settings,
     TargetPlatform? platform,
     bool playing = false,
+    Widget home = const NowPlayingScreen(),
     Size size = const Size(390, 820),
     FakeViewPadding padding = const FakeViewPadding()}) async {
   tester.view.physicalSize = size;
@@ -164,7 +166,7 @@ Future<void> _mount(WidgetTester tester,
     ],
     child: MaterialApp(
       theme: ThemeData(platform: platform),
-      home: const NowPlayingScreen(),
+      home: home,
     ),
   ));
 }
@@ -329,6 +331,46 @@ void main() {
     await tester.pumpAndSettle();
     expect(distance(), greaterThan(normal + 10));
     expect(tester.getCenter(find.text('One')).dy, closeTo(410, 1));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('cover lands in Now Playing before lyrics take over',
+      (tester) async {
+    await _mount(tester,
+        lrc: '[00:00.00]A lyric',
+        home: const Scaffold(
+            body: Align(
+                alignment: Alignment.bottomCenter, child: MiniPlayer())));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Track'));
+    await tester.pump(); // builds offstage to measure the flight
+    await tester.pump();
+
+    // The lyrics are loaded at once, yet must not cut the flight short.
+    final screen = find.byType(NowPlayingScreen);
+    final route = ModalRoute.of(tester.element(screen))!;
+    var frames = 0;
+    while (true) {
+      await tester.pump(const Duration(milliseconds: 16));
+      if (route.animation!.isCompleted) break;
+      expect(find.byType(LyricsView), findsNothing);
+      frames++;
+    }
+    expect(frames, greaterThan(5));
+
+    await tester.pumpAndSettle();
+    expect(find.text('A lyric'), findsOneWidget);
+    final cover = find.byTooltip('Enlarge album cover');
+    expect(tester.getSize(cover), const Size(48, 48));
+
+    // Closing starts from the lyrics layout instead of flipping back first.
+    tester.state<NavigatorState>(find.byType(Navigator)).pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.byType(LyricsView), findsOneWidget);
+    await tester.pumpAndSettle();
+    expect(screen, findsNothing);
+    expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

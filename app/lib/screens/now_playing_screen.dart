@@ -73,6 +73,25 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   bool _lyricsDisabled = false;
   ({int trackId, int offsetMs})? _lyricsTimingPreview;
 
+  // Whether this screen has finished opening. Until then the cover is still
+  // flying in from the mini player; switching to the lyrics layout would take
+  // its destination away and make it vanish mid-flight.
+  bool _entered = false;
+  Animation<double>? _routeAnimation;
+
+  void _onRouteStatus(AnimationStatus status) {
+    if (!_entered && status.isCompleted && mounted) setState(() {});
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final animation = ModalRoute.of(context)?.animation;
+    if (animation == _routeAnimation) return;
+    _routeAnimation?.removeStatusListener(_onRouteStatus);
+    _routeAnimation = animation?..addStatusListener(_onRouteStatus);
+  }
+
   Future<void> _loadLyrics(ApiClient api, int? trackId) async {
     final request = ++_lyricsRequest;
     if (trackId == null) return;
@@ -401,6 +420,7 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   void dispose() {
     _idleTimer?.cancel();
     _lyricsIdleTimer?.cancel();
+    _routeAnimation?.removeStatusListener(_onRouteStatus);
     if (_restoreBrowserMenu) unawaited(BrowserContextMenu.enableContextMenu());
     // Restore the app's normal edge-to-edge chrome on the way out.
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
@@ -461,7 +481,14 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
         delay: settings.lyricsFullscreenDelay
       ),
     );
-    final lyricsVisible = (_lyricsVisibility ?? viewing.show) && _hasLyrics;
+    // While the hero flight is being measured the route is offstage and claims
+    // to be complete. Once entered it stays so, also while closing again.
+    final route = ModalRoute.of(context);
+    _entered = _entered ||
+        route == null ||
+        !route.offstage && (route.animation?.isCompleted ?? true);
+    final lyricsVisible =
+        _entered && (_lyricsVisibility ?? viewing.show) && _hasLyrics;
     final canOpenLyrics = _hasLyrics &&
         !lyricsVisible &&
         player.isPlaying &&

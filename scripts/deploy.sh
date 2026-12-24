@@ -33,7 +33,16 @@ APP_DIR="$ROOT/app"
 STAGE="${TMPDIR:-/tmp}/musicplayer-deploy"
 mkdir -p "$STAGE"
 
-FLUTTER="${FLUTTER:-$(command -v flutter || echo /opt/flutter/bin/flutter)}"
+# CI(release-apple.yml 의 FLUTTER_VERSION)와 같은 버전을 우선 쓴다. 더 새로운
+# Flutter 는 프로젝트의 Gradle 버전을 거부해 APK 빌드가 실패한다.
+if [[ -z "${FLUTTER:-}" ]]; then
+  FLUTTER_VERSION="$(sed -n 's/^ *FLUTTER_VERSION: *"\(.*\)".*/\1/p' "$ROOT/.github/workflows/release-apple.yml")"
+  FLUTTER="/opt/flutter-$FLUTTER_VERSION/bin/flutter"
+  if [[ ! -x "$FLUTTER" ]]; then
+    FLUTTER="$(command -v flutter || echo /opt/flutter/bin/flutter)"
+    echo "경고: /opt/flutter-$FLUTTER_VERSION 이 없어 $FLUTTER 로 빌드합니다." >&2
+  fi
+fi
 export ANDROID_HOME="${ANDROID_HOME:-/opt/android-sdk}"
 GH_REPO="${GH_REPO:-Oein/music-streaming}"
 
