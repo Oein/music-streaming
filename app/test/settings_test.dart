@@ -6,12 +6,24 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:musicplayer/api/api_client.dart';
 import 'package:musicplayer/cache/audio_cache_service.dart';
 import 'package:musicplayer/main.dart';
+import 'package:musicplayer/models/models.dart';
+import 'package:musicplayer/player/player_service.dart';
 import 'package:musicplayer/remote/device_identity.dart';
 import 'package:musicplayer/screens/settings_screen.dart';
 import 'package:musicplayer/settings/settings_service.dart';
 import 'package:musicplayer/update/update_service.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
+class _Player extends ChangeNotifier implements PlayerService {
+  int toggles = 0;
+  @override
+  final Track currentTrack = Track(id: 1, title: 'Track', format: 'wav');
+  @override
+  Future<void> togglePlay() async => toggles++;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -144,6 +156,31 @@ void main() {
     Navigator.of(tester.element(find.byType(SettingsScreen))).pop();
     await tester.pumpAndSettle();
     expect(find.byType(SettingsScreen), findsNothing);
+    await tester.pumpWidget(const SizedBox.shrink());
+  }, variant: TargetPlatformVariant({TargetPlatform.macOS}));
+
+  testWidgets('Space plays or pauses unless text is being typed',
+      (tester) async {
+    final player = _Player();
+    await tester.pumpWidget(MultiProvider(
+      providers: [
+        ChangeNotifierProvider(create: (_) => ApiClient()),
+        ChangeNotifierProvider<PlayerService>(create: (_) => player),
+      ],
+      child: MusicApp(identity: DeviceIdentity('test', 'Mac')),
+    ));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byType(TextField).at(1));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    expect(player.toggles, 0);
+
+    // A focused button must not swallow the shortcut.
+    Focus.of(tester.element(find.text('Login'))).requestFocus();
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.space);
+    expect(player.toggles, 1);
     await tester.pumpWidget(const SizedBox.shrink());
   }, variant: TargetPlatformVariant({TargetPlatform.macOS}));
 }
