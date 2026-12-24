@@ -1,5 +1,6 @@
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:provider/provider.dart';
@@ -314,6 +315,78 @@ void main() {
     expect(find.text('A lyric'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  for (final (size, platform) in [
+    (const Size(390, 820), TargetPlatform.android),
+    (const Size(851, 393), TargetPlatform.android),
+    (const Size(1440, 900), TargetPlatform.macOS),
+  ]) {
+    testWidgets('shared elements glide between cover and lyrics at $size',
+        (tester) async {
+      await _mount(tester,
+          lrc: '[00:00.00]A lyric', size: size, platform: platform);
+      await tester.pumpAndSettle();
+      // Where the glyphs are, not the possibly much wider box around them.
+      Rect ink(String text) {
+        final paragraph = tester.renderObject<RenderParagraph>(find
+            .descendant(
+                of: find.text(text).last, matching: find.byType(RichText))
+            .last);
+        final box = paragraph
+            .getBoxesForSelection(
+                TextSelection(baseOffset: 0, extentOffset: text.length))
+            .single
+            .toRect();
+        return MatrixUtils.transformRect(paragraph.getTransformTo(null), box);
+      }
+
+      // Incoming copy of each element; it is the one painted while moving.
+      Map<String, Rect> rects() => {
+            'cover': tester.getRect(find
+                .descendant(
+                    of: find.byType(Hero), matching: find.byType(ClipRRect))
+                .last),
+            'title': ink('Track'),
+            'artist': ink('Artist'),
+            'play': tester.getRect(find.byIcon(Icons.play_arrow_rounded).last),
+            'time': tester.getRect(find.text('0:01').last),
+          };
+      void expectSame(Map<String, Rect> a, Map<String, Rect> b, double by) {
+        for (final key in a.keys) {
+          expect((a[key]!.center - b[key]!.center).distance, lessThan(by),
+              reason: '$key: ${a[key]} -> ${b[key]}');
+        }
+      }
+
+      final lyrics = rects();
+      await tester.tap(find.byTooltip('Enlarge album cover'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 1));
+      expectSame(rects(), lyrics, 8); // starts where it was
+
+      // No jumps, neither on the way nor when turning back half-way.
+      var previous = rects();
+      Future<void> glide(int frames) async {
+        for (var i = 0; i < frames; i++) {
+          await tester.pump(const Duration(milliseconds: 8));
+          expectSame(rects(), previous, size.longestSide * 0.12);
+          previous = rects();
+        }
+      }
+
+      await glide(20);
+      expect((previous['cover']!.center - lyrics['cover']!.center).distance,
+          greaterThan(20));
+      await tester.tap(find.byIcon(Icons.lyrics_outlined).last);
+      await glide(20);
+      await tester.pumpAndSettle();
+      expect(find.text('A lyric'), findsOneWidget);
+      expectSame(rects(), lyrics, 0.01);
+      expect(find.text('Track'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
+  }
 
   testWidgets('lyrics timing previews changes and saves only on confirmation',
       (tester) async {

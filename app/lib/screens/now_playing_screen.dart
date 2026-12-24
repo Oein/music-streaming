@@ -18,6 +18,7 @@ import '../settings/settings_service.dart';
 import '../widgets/app_sheet.dart';
 import '../widgets/blurred_background.dart';
 import '../widgets/marquee_text.dart';
+import '../widgets/morph_stage.dart';
 import '../widgets/lyrics_view.dart';
 import 'lyrics_search_dialog.dart';
 import 'lyrics_timing_sheet.dart';
@@ -489,7 +490,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
         true,
       _ => false,
     };
-    final splitLyrics = lyricsVisible && isDesktop && usableWidth >= 900;
+    final canSplit = isDesktop && usableWidth >= 900;
+    final splitLyrics = lyricsVisible && canSplit;
     // The header only auto-hides in the landscape fullscreen layout; elsewhere
     // it stays put. The cursor hides on inactivity regardless.
     final headerVisible = lyricsVisible || !isLandscape || _uiActive;
@@ -524,46 +526,38 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                             style: TextStyle(color: Colors.white70)))
                     : LayoutBuilder(
                         builder: (context, c) {
-                          final Widget stage;
-                          if (lyricsVisible) {
-                            stage = _LyricsLayout(
-                              key: const ValueKey("lyrics"),
-                              track: track,
-                              api: api,
-                              lines: _lyrics!,
-                              source: _lyricsSource,
-                              offsetMs: offsetMs,
-                              split: splitLyrics,
-                              centerY: size.height / 2 - safe.top,
-                              onCoverTap: _toggleLyrics,
-                              onLyricsMenu: () => _showLyricsMenu(api, track),
-                            );
+                          final ratio = c.maxWidth / c.maxHeight;
+                          final onCoverTap = _hasLyrics ? _toggleLyrics : null;
+                          final Widget cover;
+                          if (ratio > 1.25) {
+                            cover = _HorizontalLayout(
+                                track: track, api: api, onCoverTap: onCoverTap);
+                          } else if (ratio < 0.85) {
+                            cover = _VerticalLayout(
+                                track: track, api: api, onCoverTap: onCoverTap);
                           } else {
-                            final ratio = c.maxWidth / c.maxHeight;
-                            final onCoverTap =
-                                _hasLyrics ? _toggleLyrics : null;
-                            final Widget cover;
-                            if (ratio > 1.25) {
-                              cover = _HorizontalLayout(
-                                  track: track,
-                                  api: api,
-                                  onCoverTap: onCoverTap);
-                            } else if (ratio < 0.85) {
-                              cover = _VerticalLayout(
-                                  track: track,
-                                  api: api,
-                                  onCoverTap: onCoverTap);
-                            } else {
-                              cover = _SquareLayout(
-                                  track: track,
-                                  api: api,
-                                  onCoverTap: onCoverTap);
-                            }
-                            stage = KeyedSubtree(
-                                key: const ValueKey("cover"), child: cover);
+                            cover = _SquareLayout(
+                                track: track, api: api, onCoverTap: onCoverTap);
                           }
-                          return _PlayerStage(
-                              key: ValueKey(track.id), child: stage);
+                          return MorphStage(
+                            key: ValueKey(track.id),
+                            showSecond: lyricsVisible,
+                            first: cover,
+                            second: !_hasLyrics
+                                ? null
+                                : _LyricsLayout(
+                                    track: track,
+                                    api: api,
+                                    lines: _lyrics!,
+                                    source: _lyricsSource,
+                                    offsetMs: offsetMs,
+                                    split: canSplit,
+                                    centerY: size.height / 2 - safe.top,
+                                    onCoverTap: _toggleLyrics,
+                                    onLyricsMenu: () =>
+                                        _showLyricsMenu(api, track),
+                                  ),
+                          );
                         },
                       ),
               ),
@@ -707,46 +701,8 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
   }
 }
 
-class _PlayerStage extends StatelessWidget {
-  const _PlayerStage({super.key, required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    final reduceMotion = MediaQuery.disableAnimationsOf(context);
-    return AnimatedSwitcher(
-      duration:
-          reduceMotion ? Duration.zero : const Duration(milliseconds: 300),
-      switchInCurve: Curves.easeOutCubic,
-      switchOutCurve: Curves.easeInCubic,
-      transitionBuilder: (child, animation) => FadeTransition(
-        opacity: animation,
-        child: ScaleTransition(
-          scale: Tween(begin: 0.98, end: 1.0).animate(animation),
-          child: child,
-        ),
-      ),
-      layoutBuilder: (current, previous) => Stack(
-        fit: StackFit.expand,
-        children: [
-          for (final child in previous)
-            ExcludeSemantics(
-              child: IgnorePointer(
-                child: HeroMode(enabled: false, child: child),
-              ),
-            ),
-          if (current != null) current,
-        ],
-      ),
-      child: child,
-    );
-  }
-}
-
 class _LyricsLayout extends StatelessWidget {
   const _LyricsLayout({
-    super.key,
     required this.track,
     required this.api,
     required this.lines,
@@ -793,7 +749,8 @@ class _LyricsLayout extends StatelessWidget {
       final width = constraints.maxWidth;
       final height = constraints.maxHeight;
       const headerSpace = 48.0;
-      final lyrics = LyricsView(
+      final lyrics = MorphFade(
+          child: LyricsView(
         key: ObjectKey(lines),
         lines: lines,
         source: source,
@@ -807,7 +764,7 @@ class _LyricsLayout extends StatelessWidget {
         showFurigana: presentation.showFurigana,
         pronunciation: presentation.pronunciation,
         translation: presentation.translation,
-      );
+      ));
       if (split) {
         final inset = (width * 0.025).clamp(16.0, 40.0);
         return Row(
@@ -1128,6 +1085,13 @@ class _CoverArt extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    return Morph.builder(tag: 'cover', builder: _build);
+  }
+
+  // [morph] is the scale applied while moving between layouts; dividing by it
+  // keeps the corners and the shadow the same size on screen.
+  Widget _build(BuildContext context, double morph) {
+    final radius = BorderRadius.circular(16 / morph);
     Widget cover = AnimatedSwitcher(
       duration: const Duration(milliseconds: 500),
       child: Container(
@@ -1135,18 +1099,18 @@ class _CoverArt extends StatelessWidget {
         width: size,
         height: size,
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: radius,
           // Soft down-right drop shadow (reference's blurred shadow layer).
           boxShadow: [
             BoxShadow(
               color: Colors.black.withValues(alpha: 0.8),
-              blurRadius: 24,
-              offset: const Offset(6, 14),
+              blurRadius: 24 / morph,
+              offset: const Offset(6, 14) / morph,
             ),
           ],
         ),
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(16),
+          borderRadius: radius,
           child: track.coverArtId != null
               ? CoverImage(
                   imageUrl: api.coverUrl(track.coverArtId, size: 512),
@@ -1220,6 +1184,20 @@ class _TrackInfo extends StatelessWidget {
     final artistSize = (titleSize * 0.42).clamp(13.0, 30.0);
     final artist = track.artist?.trim() ?? '';
     final hasArtist = artist.isNotEmpty;
+    final titleStyle = TextStyle(
+      color: Colors.white,
+      fontSize: titleSize,
+      fontWeight: FontWeight.w900,
+      height: 1.0,
+    );
+    final titleWidth = TextPainter.computeWidth(
+      text: TextSpan(
+          text: track.title,
+          style: DefaultTextStyle.of(context).style.merge(titleStyle)),
+      textDirection: TextDirection.ltr,
+      textScaler: MediaQuery.textScalerOf(context),
+      maxLines: 1,
+    );
     return Column(
       crossAxisAlignment:
           centered ? CrossAxisAlignment.center : CrossAxisAlignment.start,
@@ -1229,42 +1207,45 @@ class _TrackInfo extends StatelessWidget {
         // (marquee) when too long to fit instead of being clipped.
         SizedBox(
           width: double.infinity,
-          child: MarqueeText(
-            track.title,
-            velocity: 30,
-            textAlign: centered ? TextAlign.center : TextAlign.left,
-            style: TextStyle(
-              color: Colors.white,
-              fontSize: titleSize,
-              fontWeight: FontWeight.w900,
-              height: 1.0,
+          child: Morph.text(
+            tag: 'title',
+            textWidth: titleWidth,
+            centered: centered,
+            child: MarqueeText(
+              track.title,
+              velocity: 30,
+              textAlign: centered ? TextAlign.center : TextAlign.left,
+              style: titleStyle,
             ),
           ),
         ),
         // Only show the artist row when there's an artist.
         if (hasArtist) ...[
           SizedBox(height: 8 * scale),
-          Row(
-            mainAxisSize: MainAxisSize.min,
-            mainAxisAlignment:
-                centered ? MainAxisAlignment.center : MainAxisAlignment.start,
-            children: [
-              Icon(Icons.person, color: Colors.white70, size: artistSize),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  artist,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  textAlign: centered ? TextAlign.center : TextAlign.start,
-                  style: TextStyle(
-                    color: Colors.white70,
-                    fontSize: artistSize,
-                    fontWeight: FontWeight.w500,
+          Morph(
+            tag: 'artist',
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              mainAxisAlignment:
+                  centered ? MainAxisAlignment.center : MainAxisAlignment.start,
+              children: [
+                Icon(Icons.person, color: Colors.white70, size: artistSize),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    artist,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: centered ? TextAlign.center : TextAlign.start,
+                    style: TextStyle(
+                      color: Colors.white70,
+                      fontSize: artistSize,
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ],
       ],
@@ -1331,67 +1312,69 @@ class _Controller extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            children: [
-              // Left: shuffle + repeat (with the reference's active dot).
-              Expanded(
-                child: FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Row(
+          Morph(
+              tag: 'transport',
+              child: Row(
+                children: [
+                  // Left: shuffle + repeat (with the reference's active dot).
+                  Expanded(
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _ToggleIcon(
+                            icon: Icons.shuffle_rounded,
+                            active: player.shuffleEnabled,
+                            size: 24 * scale,
+                            onTap: player.toggleShuffle,
+                          ),
+                          _ToggleIcon(
+                            icon: repeatIcon,
+                            active: repeatActive,
+                            size: 24 * scale,
+                            onTap: player.cycleLoop,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  // Center: transport.
+                  Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      _ToggleIcon(
-                        icon: Icons.shuffle_rounded,
-                        active: player.shuffleEnabled,
-                        size: 24 * scale,
-                        onTap: player.toggleShuffle,
-                      ),
-                      _ToggleIcon(
-                        icon: repeatIcon,
-                        active: repeatActive,
-                        size: 24 * scale,
-                        onTap: player.cycleLoop,
-                      ),
+                      _FlatIcon(
+                          icon: Icons.skip_previous_rounded,
+                          size: 34 * scale,
+                          onTap: player.previous),
+                      const SizedBox(width: 6),
+                      playPause,
+                      const SizedBox(width: 6),
+                      _FlatIcon(
+                          icon: Icons.skip_next_rounded,
+                          size: 34 * scale,
+                          onTap: player.next),
                     ],
                   ),
-                ),
-              ),
-              // Center: transport.
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  _FlatIcon(
-                      icon: Icons.skip_previous_rounded,
-                      size: 34 * scale,
-                      onTap: player.previous),
-                  const SizedBox(width: 6),
-                  playPause,
-                  const SizedBox(width: 6),
-                  _FlatIcon(
-                      icon: Icons.skip_next_rounded,
-                      size: 34 * scale,
-                      onTap: player.next),
-                ],
-              ),
-              // Right: heart.
-              Expanded(
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.end,
-                  children: [
-                    _FlatIcon(
-                      icon: liked ? Icons.favorite : Icons.favorite_border,
-                      size: 24 * scale,
-                      color: liked ? Colors.redAccent : Colors.white,
-                      onTap: () => favs.toggle(track.id),
+                  // Right: heart.
+                  Expanded(
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        _FlatIcon(
+                          icon: liked ? Icons.favorite : Icons.favorite_border,
+                          size: 24 * scale,
+                          color: liked ? Colors.redAccent : Colors.white,
+                          onTap: () => favs.toggle(track.id),
+                        ),
+                      ],
                     ),
-                  ],
-                ),
-              ),
-            ],
-          ),
+                  ),
+                ],
+              )),
           SizedBox(height: 12 * scale),
-          const _ProgressBar(),
+          const Morph(tag: 'progress', child: _ProgressBar()),
         ],
       ),
     );
