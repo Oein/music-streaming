@@ -579,7 +579,6 @@ class _NowPlayingScreenState extends State<NowPlayingScreen> {
                                     source: _lyricsSource,
                                     offsetMs: offsetMs,
                                     split: canSplit,
-                                    centerY: size.height / 2 - safe.top,
                                     safeBottom: safe.bottom,
                                     onCoverTap: _toggleLyrics,
                                     onLyricsMenu: () =>
@@ -737,7 +736,6 @@ class _LyricsLayout extends StatelessWidget {
     required this.source,
     required this.offsetMs,
     required this.split,
-    required this.centerY,
     required this.safeBottom,
     required this.onCoverTap,
     required this.onLyricsMenu,
@@ -749,7 +747,6 @@ class _LyricsLayout extends StatelessWidget {
   final LyricsSource? source;
   final int offsetMs;
   final bool split;
-  final double centerY;
   // Bottom inset already applied by the surrounding SafeArea.
   final double safeBottom;
   final VoidCallback onCoverTap;
@@ -792,7 +789,6 @@ class _LyricsLayout extends StatelessWidget {
         api: api,
         fontScale: presentation.fontScale,
         lineSpacing: presentation.lineSpacing,
-        centerY: centerY - headerSpace,
         contextLines: presentation.contextLines,
         estimateTiming: presentation.estimate,
         showFurigana: presentation.showFurigana,

@@ -195,7 +195,8 @@ void main() {
     expect(hangul.dx, closeTo(original.dx, 1));
     expect(ruby.dy, lessThan(original.dy));
     expect(hangul.dy, greaterThan(original.dy));
-    expect(original.dy, closeTo(450, 1));
+    expect(original.dy,
+        closeTo(tester.getCenter(find.byType(LyricsView)).dy, 1));
 
     final timed = tester.widgetList<KaraokeLine>(find.byType(KaraokeLine));
     for (final (text, start, end) in [('지칸', 0, 420), ('무나시쿠테', 420, 1630)]) {
@@ -226,7 +227,7 @@ void main() {
       expect(tester.getRect(cover).right,
           lessThan(tester.getRect(lyricPane).left));
       expect(tester.getCenter(find.text('A lyric')).dy,
-          closeTo(size.height / 2, 1));
+          closeTo(tester.getCenter(lyricPane).dy, 1));
 
       void expectControlsInSafeArea() {
         final elapsed = tester.getRect(find.text('0:01'));
@@ -261,20 +262,21 @@ void main() {
     final duration = find.text('0:55');
     final volume = find.byIcon(Icons.volume_up_rounded);
 
-    void expectSplit(double midpoint, double centerY) {
+    void expectSplit(double midpoint) {
       final art = tester.getRect(cover);
       expect(tester.getRect(elapsed).left, greaterThan(art.right));
       expect(tester.getRect(duration).right, lessThan(midpoint));
       expect(tester.getRect(lyrics).left, greaterThan(midpoint));
       expect(tester.getRect(volume).right, lessThan(art.left));
-      expect(tester.getCenter(find.text('A lyric')).dy, closeTo(centerY, 1));
+      expect(tester.getCenter(find.text('A lyric')).dy,
+          closeTo(tester.getCenter(lyrics).dy, 1));
       expect(tester.takeException(), isNull);
     }
 
-    expectSplit(720, 450);
+    expectSplit(720);
     tester.view.physicalSize = const Size(960, 480);
     await tester.pumpAndSettle();
-    expectSplit(480, 240);
+    expectSplit(480);
 
     final splitCoverWidth = tester.getSize(cover).width;
     await tester.tap(cover);
@@ -289,14 +291,15 @@ void main() {
 
     await tester.tap(fullCover);
     await tester.pumpAndSettle();
-    expectSplit(480, 240);
+    expectSplit(480);
 
     tester.view.physicalSize = const Size(820, 480);
     await tester.pumpAndSettle();
     expect(
         tester.getRect(elapsed).top, greaterThan(tester.getRect(cover).bottom));
     expect(lyrics, findsOneWidget);
-    expect(tester.getCenter(find.text('A lyric')).dy, closeTo(240, 1));
+    expect(tester.getCenter(find.text('A lyric')).dy,
+        closeTo(tester.getCenter(lyrics).dy, 1));
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
   });
@@ -330,7 +333,8 @@ void main() {
     await settings.update(lyricsLineSpacing: 3);
     await tester.pumpAndSettle();
     expect(distance(), greaterThan(normal + 10));
-    expect(tester.getCenter(find.text('One')).dy, closeTo(410, 1));
+    expect(tester.getCenter(find.text('One')).dy,
+        closeTo(tester.getCenter(find.byType(LyricsView)).dy, 1));
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

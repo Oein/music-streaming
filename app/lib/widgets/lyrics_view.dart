@@ -27,7 +27,6 @@ class LyricsView extends StatefulWidget {
     this.api,
     this.fontScale = 1,
     this.lineSpacing = 1,
-    this.centerY,
     this.contextLines = -1,
     this.estimateTiming = false,
     this.showFurigana = false,
@@ -43,8 +42,6 @@ class LyricsView extends StatefulWidget {
   final double fontScale;
   // Multiplies the gap between lyric lines, not between wrapped rows of one.
   final double lineSpacing;
-  // The screen midpoint expressed in this viewport's coordinates.
-  final double? centerY;
   final int contextLines;
   final bool estimateTiming;
   final bool showFurigana;
@@ -162,8 +159,7 @@ class _LyricsViewState extends State<LyricsView>
       _previousSize = null;
     }
     if (oldWidget.fontScale != widget.fontScale ||
-        oldWidget.lineSpacing != widget.lineSpacing ||
-        oldWidget.centerY != widget.centerY) {
+        oldWidget.lineSpacing != widget.lineSpacing) {
       _previousSize = null;
     }
     if (oldWidget.pronunciation != widget.pronunciation ||
@@ -357,8 +353,7 @@ class _LyricsViewState extends State<LyricsView>
     return LayoutBuilder(builder: (context, constraints) {
       final size = constraints.biggest;
       final layoutChanged = _previousSize != size;
-      final centerY =
-          (widget.centerY ?? size.height / 2).clamp(0.0, size.height);
+      final centerY = size.height / 2;
       // Toss Panel scales spacing and blur with its canvas, independently
       // of the lyric font size.
       final scale = (size.width / 720).clamp(0.32, 0.85);
@@ -453,7 +448,7 @@ class _LyricsViewState extends State<LyricsView>
                         blurGutter,
                         synced ? centerY : size.height * 0.5,
                         blurGutter,
-                        synced ? size.height - centerY : size.height * 0.25,
+                        synced ? centerY : size.height * 0.25,
                       ),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.stretch,
