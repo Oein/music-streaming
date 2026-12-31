@@ -5,7 +5,7 @@
 # (프로젝트 musicplayer, 프로젝트 ID c258d2fb). 이 스크립트는 클라이언트
 # 아티팩트(web/APK/DMG/IPA)만 publix 호스트의 볼륨에 올린다.
 #
-#   web(작은 파일 다수) → ssd 공유 볼륨의 web/          (컨테이너 WEB_DIR=/data/web)
+#   web(작은 파일 다수) → /mnt/data-ssd/c258d2fb/web     (컨테이너 WEB_DIR=/mnt/ssd/web)
 #   APK/DMG/IPA        → /mnt/data-hdd/c258d2fb/downloads (컨테이너 DOWNLOADS_DIR)
 #                         data-hdd 는 TrueNAS hdd-4tb NFS(SMR → --bwlimit)
 #
@@ -47,8 +47,8 @@ export ANDROID_HOME="${ANDROID_HOME:-/opt/android-sdk}"
 GH_REPO="${GH_REPO:-Oein/music-streaming}"
 
 PUBLIX_HOST="${PUBLIX_HOST:-publix}"
-# web 볼륨(publix-nfs-data-ssd-*, TrueNAS /mnt/ssd16/data-ssd/c258d2fb 의 NFS)
-PUBLIX_WEB=/var/lib/docker/volumes/publix-nfs-data-ssd-5912683cd7f6/_data/web
+# web 디렉터리(publix 호스트 로컬 SSD, 컨테이너에 bind mount)
+PUBLIX_WEB=/mnt/data-ssd/c258d2fb/web
 PUBLIX_DL=/mnt/data-hdd/c258d2fb/downloads
 TODAY="$(date +%Y%m%d-%H%M)"
 
